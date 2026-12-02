@@ -158,7 +158,6 @@ const inactiveProjects = computed(() => {
   })
 })
 
-const checkingUpdates = ref(false)
 const checkingSingleUpdate = ref<Record<string, boolean>>({})
 const updatingContainer = ref<Record<string, boolean>>({})
 const showUpdateConfirmModal = ref<{ container: ContainerItem } | null>(null)
@@ -710,24 +709,6 @@ async function removeContainer(container: ContainerItem) {
     alert(error.message || 'Failed to remove container')
   } finally {
     delete actionLoading.value[container.id]
-  }
-}
-
-async function checkAllContainerUpdates() {
-  checkingUpdates.value = true
-  try {
-    const results = await apiFetch('/api/docker/containers/check-updates', { method: 'POST' })
-    await fetchContainers()
-    const updatesFound = (results || []).filter((r: any) => r.update_available).length
-    if (updatesFound > 0) {
-      alert(`Update check complete: ${updatesFound} container${updatesFound > 1 ? 's have' : ' has'} updates available!`)
-    } else {
-      alert('All containers are up to date with remote registries.')
-    }
-  } catch (error: any) {
-    alert(error.message || 'Failed to check updates')
-  } finally {
-    checkingUpdates.value = false
   }
 }
 
@@ -1307,24 +1288,6 @@ onUnmounted(() => {
           <Plus class="h-3.5 w-3.5 text-cyan-600" />
           <span>Deploy / Launch</span>
         </button>
-
-        <button
-          @click="checkAllContainerUpdates"
-          :disabled="checkingUpdates || loading"
-          class="cyber-btn-secondary flex items-center gap-1.5 text-xs text-amber-700 hover:border-amber-500/60 hover:bg-amber-50/30"
-          title="Check remote registries for newer image tags on all containers"
-        >
-          <Sparkles class="h-3.5 w-3.5 text-amber-600" :class="checkingUpdates ? 'animate-spin' : ''" />
-          <span>{{ checkingUpdates ? 'Checking…' : 'Check Updates' }}</span>
-          <span
-            v-if="availableUpdatesCount > 0"
-            class="ml-1 rounded-full bg-amber-500/20 px-1.5 py-0.2 text-[10px] font-bold text-amber-700 border border-amber-500/40"
-          >
-            {{ availableUpdatesCount }}
-          </span>
-        </button>
-
-
 
         <button
           @click="fetchContainers"

@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { useClipboardFeedback } from '../composables/useClipboardFeedback'
 import { ref, computed, onMounted } from 'vue'
-import { useRoute, useRouter } from 'vue-router'
+import { useRoute } from 'vue-router'
 import {
   HardDrive,
   Trash2,
@@ -29,13 +29,16 @@ import {
   FilePlus,
   ChevronLeft,
   Save,
-  FileCode
+  FileCode,
+  FileCode2,
+  FileArchive,
+  FileImage,
+  FileText
 } from 'lucide-vue-next'
 import { useApi } from '../composables/useApi'
 
 
 const route = useRoute()
-const router = useRouter()
 const { apiFetch, apiResponse } = useApi()
 
 
@@ -243,11 +246,13 @@ async function fetchTargets() {
   targetsLoading.value = true
   try {
     storageTargets.value = await apiFetch<any[]>('/api/storage/files/targets')
-    // Select first target by default if not set
     if (!selectedTarget.value && storageTargets.value.length > 0) {
-      // Prefer volume or project
+      const requestedType = typeof route.query.target_type === 'string' ? route.query.target_type : ''
+      const requestedId = typeof route.query.target_id === 'string' ? route.query.target_id : ''
+      const requestedTarget = storageTargets.value.find(t => t.type === requestedType && t.id === requestedId)
       const preferred = storageTargets.value.find(t => t.type === 'volume') || storageTargets.value[0]
-      await selectTarget(preferred)
+      selectedTarget.value = requestedTarget || preferred
+      currentPath.value = requestedTarget && typeof route.query.path === 'string' ? route.query.path : ''
     }
   } catch (e: any) {
     console.error('Failed to load storage targets', e)
@@ -1146,6 +1151,9 @@ onMounted(async () => {
               </span>
               <span class="text-[10px] text-slate-600 font-mono">{{ storageTargets.length }} targets</span>
             </div>
+            <p class="text-[11px] leading-relaxed text-slate-600">
+              To edit a stack, select Projects Root and open its folder to find the Compose YAML.
+            </p>
 
             <!-- Target Selector List -->
             <div class="space-y-1 max-h-[580px] overflow-y-auto pr-1">
@@ -1163,7 +1171,7 @@ onMounted(async () => {
                 >
                   <div class="truncate pr-2">
                     <div class="font-bold truncate flex items-center gap-1.5">
-                      <HardDrive class="h-3 w-3 shrink-0" :class="selectedTarget?.id === t.id ? 'text-slate-900' : 'text-amber-600'" />
+                      <HardDrive class="h-3 w-3 shrink-0" :class="selectedTarget?.type === t.type && selectedTarget?.id === t.id ? 'text-white' : 'text-amber-600'" />
                       <span class="truncate">{{ t.name }}</span>
                     </div>
                     <span class="text-[10px] opacity-75 truncate block">{{ t.description }}</span>
@@ -1186,7 +1194,7 @@ onMounted(async () => {
                 >
                   <div class="truncate pr-2">
                     <div class="font-bold truncate flex items-center gap-1.5">
-                      <Box class="h-3 w-3 shrink-0" :class="selectedTarget?.id === t.id ? 'text-slate-900' : 'text-cyan-600'" />
+                      <Box class="h-3 w-3 shrink-0" :class="selectedTarget?.type === t.type && selectedTarget?.id === t.id ? 'text-white' : 'text-cyan-600'" />
                       <span class="truncate">{{ t.name }}</span>
                     </div>
                     <span class="text-[10px] opacity-75 truncate block">{{ t.description }}</span>
@@ -1209,7 +1217,7 @@ onMounted(async () => {
                 >
                   <div class="truncate pr-2">
                     <div class="font-bold truncate flex items-center gap-1.5">
-                      <Folder class="h-3 w-3 shrink-0" :class="selectedTarget?.id === t.id ? 'text-slate-900' : 'text-emerald-600'" />
+                      <Folder class="h-3 w-3 shrink-0" :class="selectedTarget?.type === t.type && selectedTarget?.id === t.id ? 'text-white' : 'text-emerald-600'" />
                       <span class="truncate">{{ t.name }}</span>
                     </div>
                     <span class="text-[10px] opacity-75 truncate block">{{ t.description }}</span>
