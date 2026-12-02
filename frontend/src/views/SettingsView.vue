@@ -12,9 +12,12 @@ import ProjectBackups from '../components/ProjectBackups.vue'
 import { useRouter } from 'vue-router'
 import { useAuthStore } from '../stores/auth'
 import { useApi } from '../composables/useApi'
+import { useNavigationPreferences } from '../stores/navigationPreferences'
 
 const { apiFetch } = useApi()
 const router = useRouter(), auth = useAuthStore()
+const { showProjectsNavigation, setShowProjectsNavigation } = useNavigationPreferences()
+const navigationPreferenceError = ref('')
 
 // Password State
 const form = reactive({ current_password: '', new_password: '', confirm: '' })
@@ -41,6 +44,15 @@ async function changePassword() {
   }
 }
 
+function updateProjectsNavigation(event: Event) {
+  const checkbox = event.target as HTMLInputElement
+  navigationPreferenceError.value = ''
+  if (!setShowProjectsNavigation(checkbox.checked)) {
+    navigationPreferenceError.value = 'Could not save this preference in browser storage.'
+    checkbox.checked = showProjectsNavigation.value
+  }
+}
+
 </script>
 
 <template>
@@ -58,6 +70,25 @@ async function changePassword() {
         <span>Edit Compose Files</span>
       </router-link>
     </div>
+
+    <section class="cyber-card space-y-3">
+      <div>
+        <h2 class="text-sm font-semibold text-slate-900">Navigation</h2>
+        <p class="mt-1 text-xs text-muted">Choose which sections appear in the sidebar.</p>
+      </div>
+      <label class="inline-flex cursor-pointer items-center gap-2 text-sm text-slate-700">
+        <input
+          type="checkbox"
+          :checked="showProjectsNavigation"
+          class="h-4 w-4 rounded border-slate-300 text-indigo-600 focus:ring-indigo-500"
+          @change="updateProjectsNavigation"
+        />
+        <span>Show Projects &amp; Stacks</span>
+      </label>
+      <p v-if="navigationPreferenceError" role="alert" class="text-xs text-rose-700">
+        {{ navigationPreferenceError }}
+      </p>
+    </section>
 
     <UpdateChannel />
     <ManagedServices />
