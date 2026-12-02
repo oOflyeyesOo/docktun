@@ -4430,24 +4430,62 @@ lxc_generate_hex_secret() {
 }
 
 lxc_render_aio_env() {
-  local secret_key="$1"
+  local mode_or_val="$1"
+  local addon_pw="" secret_key="" pg_pw="" prowl_key="" posters_key="" strem_auth=""
+  if [[ "$mode_or_val" == "generate" ]]; then
+    addon_pw="$(lxc_generate_hex_secret)"
+    secret_key="$(lxc_generate_hex_secret)"
+    pg_pw="$(lxc_generate_hex_secret)"
+    prowl_key="$(lxc_generate_hex_secret)"
+    posters_key="$(lxc_generate_hex_secret)"
+    strem_auth="$(lxc_generate_hex_secret)"
+  else
+    addon_pw="$mode_or_val"
+    secret_key="$mode_or_val"
+    pg_pw="$mode_or_val"
+    prowl_key="$mode_or_val"
+    posters_key="$mode_or_val"
+    strem_auth="$mode_or_val"
+  fi
+  local aiometa_host=""
+  if [[ "$AIO_DOMAIN" == *.*.* ]]; then
+    aiometa_host="https://aiometa.${AIO_DOMAIN#*.}"
+  else
+    aiometa_host="https://aiometa.${AIO_DOMAIN}"
+  fi
   cat <<EOF
 # AIOStreams / AIOStreams-All-Local Environment Template
-# Copy or rename to .env before starting via DockTun or 'docker compose up -d'.
-# Note: Changing SECRET_KEY later invalidates all encrypted user configurations.
+# For source / docker-compose.aio.yml checkouts with compose.setup.yml:
+#   SETUP_UID="\$(id -u)" SETUP_GID="\$(id -g)" docker compose -f compose.setup.yml --profile setup run --rm env-init
+# Or for standalone/DockTun stacks: cp -n .env.generated .env && chmod 0600 .env
+# Note: Never rotate SECRET_KEY or POSTGRES_PASSWORD after data/ has been initialized.
 
+COMPOSE_PROFILES=core
+
+# Required Secrets (generated uniquely per key; do NOT use default 'admin')
+ADDON_PASSWORD=${addon_pw}
 SECRET_KEY=${secret_key}
+POSTGRES_PASSWORD=${pg_pw}
+PROWLARR_API_KEY=${prowl_key}
+POSTERSPLUS_ACCESS_KEY=${posters_key}
+STREMTHRU_AUTH=${strem_auth}
+
+# Public & Internal Endpoints
 AIO_DOMAIN=${AIO_DOMAIN}
 BASE_URL=https://${AIO_DOMAIN}
+AIOMETADATA_HOST=${aiometa_host}
 
 # Keep internal companion services (including stremthru:8080) bound to 127.0.0.1
 INTERNAL_BIND_IP=127.0.0.1
 NODE_OPTIONS=--dns-result-order=ipv4first
 
 PORT=3001
+PORT_AIOSTREAMS=3001
 AIOMETADATA_PORT=4005
-# WARNING: aio-portal (8088) mounts docker.sock; keep on trusted LAN/VPN only.
+PORT_AIOMETADATA=4005
+# WARNING: portal (8088) mounts docker.sock; keep on trusted LAN/VPN only.
 AIO_PORTAL_PORT=8088
+PORTAL_PORT=8088
 EOF
 }
 
@@ -4568,15 +4606,19 @@ lxc_prepare_aiostreams() {
   chmod 0775 "${AIO_DIR}/data"
 
   if [[ -f "$env_generated" ]]; then
-    lxc_log_info "Preserving existing ${env_generated} (will not overwrite SECRET_KEY)."
+    lxc_log_info "Preserving existing ${env_generated} (will not overwrite saved secrets)."
   else
-    local secret_key=""
-    secret_key="$(lxc_generate_hex_secret)"
+    if find "${AIO_DIR}/data" -maxdepth 2 -type f ! -name '.env*' -print -quit 2>/dev/null | grep -q .; then
+      lxc_log_warn "Saved stack data exists in ${AIO_DIR}/data without ${env_generated}; restore matching .env secrets from backup if re-using existing DBs."
+    fi
     local tmp_gen=""
     lxc_mktemp tmp_gen "${AIO_DIR}/.env.generated.XXXXXX"
-    lxc_render_aio_env "$secret_key" > "$tmp_gen"
+    lxc_render_aio_env "generate" > "$tmp_gen"
     chmod 0600 "$tmp_gen"
     mv -f "$tmp_gen" "$env_generated"
+  fi
+  if [[ -f "${AIO_DIR}/compose.setup.yml" ]]; then
+    lxc_log_info "Detected compose.setup.yml in ${AIO_DIR}: run 'SETUP_UID=\"\$(id -u)\" SETUP_GID=\"\$(id -g)\" docker compose -f compose.setup.yml --profile setup run --rm env-init' to create/complete .env from .env.example."
   fi
   local tmp_tpl=""
   lxc_mktemp tmp_tpl "${AIO_DIR}/.env.template.XXXXXX"
@@ -4842,11 +4884,21 @@ This directory is mounted inside the DockTun container as \`/opt/projects/aiostr
 | File / Folder | Purpose |
 |---|---|
 | \`data/\` | Persistent application data directory (\`chmod 2775\`, owned by \`${ADMIN_USER}:docker\` when initially empty). |
-| \`.env.generated\` | Pre-generated \`0600\` env starter containing a fresh 64-char hex \`SECRET_KEY\`, \`INTERNAL_BIND_IP=127.0.0.1\`, \`BASE_URL=https://${AIO_DOMAIN}\`, and \`NODE_OPTIONS=--dns-result-order=ipv4first\`. *(Under \`--template-hygiene\`, this is regenerated on each clone's first boot.)* |
-| \`.env.template\` | Non-secret reference template (\`SECRET_KEY=REPLACE_WITH_64_HEX_CHARS\`). Safe to keep in Git. |
+| \`.env.generated\` | Pre-generated \`0600\` env starter containing unique 64-char hex values for \`ADDON_PASSWORD\`, \`SECRET_KEY\`, \`POSTGRES_PASSWORD\`, \`PROWLARR_API_KEY\`, \`POSTERSPLUS_ACCESS_KEY\`, \`STREMTHRU_AUTH\`, \`COMPOSE_PROFILES=core\`, \`INTERNAL_BIND_IP=127.0.0.1\`, \`BASE_URL=https://${AIO_DOMAIN}\`, \`AIOMETADATA_HOST\`, and \`NODE_OPTIONS=--dns-result-order=ipv4first\`. *(Under \`--template-hygiene\`, regenerated cleanly per key on clone first boot.)* |
+| \`.env.template\` | Non-secret reference template (\`REPLACE_WITH_64_HEX_CHARS\` for all 6 secret keys). Safe to keep in Git. |
 | \`nginx-proxy-streaming.conf.example\` | TLS reverse proxy config with \`proxy_buffering off\`, HTTP \`206\` byte-range headers, and WebSocket upgrades (includes Debian 12 Nginx 1.22 \`http2\` note). |
 | \`check-readiness.sh\` | Diagnostic check for \`/dev/net/tun\`, Docker, \`/dev/shm\`, \`nofile=65536\`, DNS, GPU (\`nvidia-smi\`/\`vainfo\`), UFW + \`DOCKER-USER\`, DockTun \`/healthz\`, and port conflicts. |
 | \`README.md\` | This directory guide (preserved on re-runs or \`--aio-repo\` clones). |
+
+## How \`.env\` & Secrets Work (Docker Compose vs. DockTun vs. Docker Run)
+
+- **Source / AIO Compose with \`compose.setup.yml\` (\`AIOStreams-All-Local\`)**: If your checkout includes \`compose.setup.yml\`, generate/complete \`.env\` (\`0600\`) from \`.env.example\` **before** starting Compose so all 6 secrets are created safely (and never rotated once \`data/\` contains saved files):
+  \`\`\`bash
+  SETUP_UID="\$(id -u)" SETUP_GID="\$(id -g)" docker compose -f compose.setup.yml --profile setup run --rm env-init
+  docker compose --profile core up -d --build
+  \`\`\`
+- **Management-App / DockTun Stack (\`compose.manager.yml\` or DockTun UI)**: DockTun UI deploys Compose stacks without running \`compose.setup.yml\`'s \`env-init\` container. Run \`cp -n .env.generated .env && chmod 0600 .env\` (or run \`env-init\` first), verify \`ADDON_PASSWORD\`, \`SECRET_KEY\`, \`POSTGRES_PASSWORD\`, \`BASE_URL\`, and \`AIOMETADATA_HOST\`, then deploy via DockTun UI (\`/opt/projects/aiostreams\`).
+- **Prebuilt All-in-One \`docker run\` (\`ghcr.io/ooflyeyesoo/aiostreams-aio:latest\`)**: Does **not** create or read a host \`.env\` file—pass a unique \`-e ADDON_PASSWORD=...\` (via private \`--env-file\`), \`-e BASE_URL=...\`, and \`-e AIOMETADATA_HOST=...\`, mount \`-v aio-data:/data\` (internal \`prepare_env.py\` persists the remaining 5 secrets in \`/data/.env\` and sets \`INTERNAL_BIND_IP=0.0.0.0\` inside DinD). *Note: standalone \`docker run\` requires \`--privileged\` DinD, so inside this unprivileged Proxmox LXC use standard Docker Compose (\`docker-compose.yml\` / \`compose.manager.yml\`) instead.*
 
 ## Important LXC Networking & Port Notes
 
@@ -4985,16 +5037,29 @@ if [[ -f "\$COMPOSE_FILE" ]]; then
   /usr/bin/docker compose -f "\$COMPOSE_FILE" up -d
 fi
 
-if [[ -f "\${AIO_DIR}/.env.template" && ! -f "\${AIO_DIR}/.env.generated" ]]; then
-  secret_key=""
-  if command -v openssl >/dev/null 2>&1; then
-    secret_key="\$(openssl rand -hex 32)"
-  elif [[ -r /dev/urandom ]] && command -v od >/dev/null 2>&1; then
-    secret_key="\$(od -An -tx1 -N32 /dev/urandom | tr -d ' \n')"
-  fi
-  if [[ -n "\$secret_key" ]]; then
-    tmp_env="\$(mktemp "\${AIO_DIR}/.env.generated.XXXXXX")"
-    sed "s/REPLACE_WITH_64_HEX_CHARS/\${secret_key}/g" "\${AIO_DIR}/.env.template" > "\$tmp_env"
+if [[ -f "\${AIO_DIR}/.env.template" && ! -f "\${AIO_DIR}/.env.generated" && ! -f "\${AIO_DIR}/.env" ]]; then
+  gen_hex32() {
+    if command -v openssl >/dev/null 2>&1; then
+      openssl rand -hex 32
+    elif [[ -r /dev/urandom ]] && command -v od >/dev/null 2>&1; then
+      od -An -tx1 -N32 /dev/urandom | tr -d ' \n'
+      printf '\n'
+    fi
+  }
+  tmp_env="\$(mktemp "\${AIO_DIR}/.env.generated.XXXXXX")"
+  gen_failed=0
+  while IFS= read -r line || [[ -n "\$line" ]]; do
+    while [[ "\$line" == *"REPLACE_WITH_64_HEX_CHARS"* ]]; do
+      rand_hex="\$(gen_hex32)"
+      if [[ -z "\$rand_hex" ]]; then
+        gen_failed=1
+        break 2
+      fi
+      line="\${line/REPLACE_WITH_64_HEX_CHARS/\$rand_hex}"
+    done
+    printf '%s\n' "\$line" >> "\$tmp_env"
+  done < "\${AIO_DIR}/.env.template"
+  if (( gen_failed == 0 )) && [[ -s "\$tmp_env" ]]; then
     chmod 0600 "\$tmp_env"
     if id "\$ADMIN_USER" >/dev/null 2>&1; then
       target_group="\$ADMIN_USER"
@@ -5396,8 +5461,8 @@ print_post_install_cheat_sheet() {
     printf '  Clone Setup Token : Run on booted clone: docker exec docktun cat /app/data/setup.token\n'
     printf '  Security Note     : "%s" is in the docker group (root-equivalent on this LXC).\n' "$ADMIN_USER"
     printf '  AIOStreams Setup  :\n'
-    printf '    1. On booted clone: .env.generated is auto-created with a fresh SECRET_KEY; run: cd %s && cp .env.generated .env\n' "$aio_dir"
-    printf '    2. Deploy via DockTun UI (/opt/projects/aiostreams) or docker compose up -d\n'
+    printf '    1. On booted clone: .env.generated is auto-created with unique secrets; run: cd %s && cp -n .env.generated .env && chmod 0600 .env (or use compose.setup.yml env-init)\n' "$aio_dir"
+    printf '    2. Deploy via DockTun UI (/opt/projects/aiostreams) or docker compose --profile core up -d\n'
     printf '    3. Verify on booted clone: %s/check-readiness.sh\n' "$aio_dir"
     printf '    4. Reverse proxy & directory guide: %s/nginx-proxy-streaming.conf.example (https://%s) | %s/README.md\n' "$aio_dir" "$AIO_DOMAIN" "$aio_dir"
     printf '  Template Convert  : pct stop %s && pct template %s\n' "$CTID" "$CTID"
@@ -5412,8 +5477,8 @@ print_post_install_cheat_sheet() {
     fi
     printf '  Security Note     : "%s" is in the docker group (root-equivalent on this LXC).\n' "$ADMIN_USER"
     printf '  AIOStreams Setup  :\n'
-    printf '    1. pct exec %s -- bash -lc '\''cd %s && cp .env.generated .env'\''\n' "$CTID" "$aio_dir"
-    printf '    2. Deploy via DockTun UI (/opt/projects/aiostreams) or docker compose up -d\n'
+    printf '    1. pct exec %s -- bash -lc '\''cd %s && if [ -f compose.setup.yml ]; then SETUP_UID="\$(id -u)" SETUP_GID="\$(id -g)" docker compose -f compose.setup.yml --profile setup run --rm env-init; else cp -n .env.generated .env && chmod 0600 .env; fi'\''\n' "$CTID" "$aio_dir"
+    printf '    2. Deploy via DockTun UI (/opt/projects/aiostreams) or docker compose --profile core up -d\n'
     printf '    3. Re-verify anytime: pct exec %s -- %s/check-readiness.sh\n' "$CTID" "$aio_dir"
     printf '    4. Reverse proxy & directory guide: %s/nginx-proxy-streaming.conf.example (https://%s) | %s/README.md\n' "$aio_dir" "$AIO_DOMAIN" "$aio_dir"
   fi

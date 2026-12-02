@@ -32,7 +32,7 @@ After `proxmox-lxc.sh` finishes, your LXC's project directory (`/opt/docktun/pro
 | File / Folder | Required? | What to Do |
 |---|---|---|
 | `compose.yml` *(or `compose.yaml`)* | **Yes** | Place your AIOStreams / media Docker Compose stack here (keep **only one** compose file per project folder). Can be pre-staged automatically with `--aio-compose <file>` or `--aio-repo <git_url>`. |
-| `.env` | **Yes** | Copy the generated starter secrets (`cp -n .env.generated .env && chmod 0600 .env`) and fill in your upstream/provider tokens. **Never commit `.env` or `.env.generated`.** |
+| `.env` | **Yes** | For `AIOStreams-All-Local` checkouts with `compose.setup.yml`, run `SETUP_UID="$(id -u)" SETUP_GID="$(id -g)" docker compose -f compose.setup.yml --profile setup run --rm env-init` before `docker compose --profile core up -d`; otherwise run `cp -n .env.generated .env && chmod 0600 .env`. Never rotate secrets once `data/` has persisted files, and never commit `.env` or `.env.generated`. |
 | Extra app configs *(optional)* | Optional | Store stack config/state under `./` or `./data/`. Proxmox host media binds are mounted at `/mnt/media` (plus any custom `--mount` targets). |
 
 ### Files Pre-Created by `proxmox-lxc.sh`
@@ -40,11 +40,11 @@ After `proxmox-lxc.sh` finishes, your LXC's project directory (`/opt/docktun/pro
 | File / Folder | Mode | Purpose |
 |---|---|---|
 | `data/` | `2775` | Persistent application data directory owned by `<admin-user>:docker`. |
-| `.env.generated` | `0600` | Pre-seeded starter env with a cryptographic 64-char hex `SECRET_KEY`, `INTERNAL_BIND_IP=127.0.0.1`, `BASE_URL`, and `NODE_OPTIONS=--dns-result-order=ipv4first` (regenerated on clone first boot under `--template-hygiene`). |
-| `.env.template` | `0644` | Safe non-secret reference template (`SECRET_KEY=REPLACE_WITH_64_HEX_CHARS`). |
+| `.env.generated` | `0600` | Pre-seeded starter env with independent 64-char hex values for `ADDON_PASSWORD`, `SECRET_KEY`, `POSTGRES_PASSWORD`, `PROWLARR_API_KEY`, `POSTERSPLUS_ACCESS_KEY`, `STREMTHRU_AUTH`, plus `COMPOSE_PROFILES=core`, `INTERNAL_BIND_IP=127.0.0.1`, `BASE_URL`, `AIOMETADATA_HOST`, and `NODE_OPTIONS=--dns-result-order=ipv4first` (regenerated per key on clone first boot under `--template-hygiene`). |
+| `.env.template` | `0644` | Safe non-secret reference template (`REPLACE_WITH_64_HEX_CHARS` for all 6 secret keys). |
 | `nginx-proxy-streaming.conf.example` | `0644` | Streaming TLS Nginx example (`proxy_buffering off`, HTTP `206` byte-ranges, `127.0.0.1:3001` vs `aiostreams:3001`, Debian 12 Nginx `1.22` note). |
 | `check-readiness.sh` | `0755` | Verifies `/dev/net/tun`, Docker/Compose, `/dev/shm`, `nofile=65536`, DNS, GPU (`nvidia-smi` / `vainfo`), UFW + `DOCKER-USER`, DockTun `/healthz`, and port collisions. |
-| `README.md` | `0644` | In-folder guide preserved across re-runs and `--aio-repo` clones. |
+| `README.md` | `0644` | In-folder guide covering `compose.setup.yml` `env-init`, DockTun UI stacks, `docker run` (`aiostreams-aio:latest` `-v aio-data:/data` `/data/.env` without host `.env`), and GPU/Wolf notes (preserved across re-runs and `--aio-repo` clones). |
 
 </details>
 
@@ -78,10 +78,13 @@ After `proxmox-lxc.sh` finishes, your LXC's project directory (`/opt/docktun/pro
 - **Launch Commands (Inside LXC)**:
   ```bash
   cd /opt/docktun/projects/aiostreams
-  cp -n .env.generated .env && chmod 0600 .env
+  # If using AIOStreams-All-Local checkout (compose.setup.yml):
+  SETUP_UID="$(id -u)" SETUP_GID="$(id -g)" docker compose -f compose.setup.yml --profile setup run --rm env-init
+  # Or for standalone/DockTun stacks: cp -n .env.generated .env && chmod 0600 .env
   sudo ./check-readiness.sh
-  docker compose up -d   # or deploy in DockTun Web UI -> Projects
+  docker compose --profile core up -d   # or deploy in DockTun Web UI -> Projects
   ```
+- **Standalone All-in-One `docker run` (`ghcr.io/ooflyeyesoo/aiostreams-aio:latest`)**: Does not use a host `.env` file (`prepare_env.py` creates `/data/.env` inside `aio-data:/data` and forces `INTERNAL_BIND_IP=0.0.0.0` internally; pass `-e ADDON_PASSWORD=...` via private `--env-file`). Because nested DinD requires `--privileged`, use Source/Manager Compose inside unprivileged Proxmox LXCs.
 
 See [../docs/proxmox-lxc.md](../docs/proxmox-lxc.md) for the complete 54-flag CLI reference, architecture details, and Wolf/Purah gaming guide.
 
