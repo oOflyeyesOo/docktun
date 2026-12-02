@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { ref, reactive } from 'vue'
-import { KeyRound, CheckCircle2, AlertCircle } from 'lucide-vue-next'
+import { KeyRound, CheckCircle2, AlertCircle, FileCode } from 'lucide-vue-next'
 import UpdateChannel from '../components/UpdateChannel.vue'
 import ManagedServices from '../components/ManagedServices.vue'
 import SystemDiagnostics from '../components/SystemDiagnostics.vue'
@@ -45,9 +45,18 @@ async function changePassword() {
 
 <template>
   <div class="space-y-6">
-    <div>
-      <h1 class="cyber-heading text-xl lg:text-2xl">Settings</h1>
-      <p class="text-xs text-muted font-mono mt-1">Manage DockTun updates, account security, and diagnostics.</p>
+    <div class="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
+      <div>
+        <h1 class="cyber-heading text-xl lg:text-2xl">Settings</h1>
+        <p class="text-xs text-muted font-mono mt-1">Manage DockTun updates, account security, and diagnostics.</p>
+      </div>
+      <router-link
+        to="/storage?target_type=docktun&target_id=projects"
+        class="cyber-btn-secondary inline-flex items-center gap-2 self-start text-xs sm:self-auto"
+      >
+        <FileCode class="h-4 w-4 text-indigo-600" />
+        <span>Edit Compose Files</span>
+      </router-link>
     </div>
 
     <UpdateChannel />
