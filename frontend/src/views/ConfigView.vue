@@ -124,9 +124,13 @@ async function fetchConnector() {
   } catch {}
 }
 async function saveConnector(clear = false) {
+  const tokenVal = clear ? '' : cleanConnectorToken(connectorToken.value)
+  if (!clear && !tokenVal) {
+    message.value = { type: 'error', text: 'Paste a valid tunnel connector token before saving.' }
+    return
+  }
   saving.value = true
   try {
-    const tokenVal = clear ? '' : cleanConnectorToken(connectorToken.value)
     const result = await apiFetch<any>('/api/provider/cloudflare/credentials', { method: 'PUT', body: JSON.stringify({ token: tokenVal }) })
     connectorPresent.value = result.has_token
     connectorTunnelId.value = result.tunnel_id || ''
@@ -148,6 +152,10 @@ async function controlProvider(action: 'start' | 'stop') {
   try {
     if (action === 'start' && connectorToken.value.trim()) {
       const tokenVal = cleanConnectorToken(connectorToken.value)
+      if (!tokenVal) {
+        message.value = { type: 'error', text: 'Paste a valid tunnel connector token.' }
+        return
+      }
       const res = await apiFetch<any>('/api/provider/cloudflare/credentials', { method: 'PUT', body: JSON.stringify({ token: tokenVal }) })
       connectorPresent.value = res.has_token
       connectorToken.value = ''
@@ -162,6 +170,8 @@ async function controlProvider(action: 'start' | 'stop') {
 // Backups State
 const backups = ref<BackupItem[]>([])
 const backupsLoading = ref(false)
+const backupsError = ref('')
+const confirmRestoreBackupId = ref<number | null>(null)
 
 // TCP Command Generator State
 const tcpForm = reactive({
@@ -170,6 +180,8 @@ const tcpForm = reactive({
   mode: 'foreground' as 'foreground' | 'nohup' | 'systemd'
 })
 const generatedTcpCmd = ref('')
+const tcpError = ref('')
+const tcpGenerating = ref(false)
 
 // Cloudflare API Remote Info State
 const cfApiToken = ref('')
@@ -184,7 +196,10 @@ const cfApiSuccess = ref(false)
 
 // Clipboard Feedback
 const copiedKey = ref<string | null>(null)
-const configClipboard = useClipboardFeedback<string>(key => { copiedKey.value = key })
+const configClipboard = useClipboardFeedback<string>(
+  key => { copiedKey.value = key },
+  err => { message.value = { type: 'error', text: err } }
+)
 function copyText(key: string, text: string) {
   return configClipboard.copy(key, text)
 }
@@ -255,10 +270,12 @@ async function fetchHealth() {
 // Fetch Backups
 async function loadBackups() {
   backupsLoading.value = true
+  backupsError.value = ''
   try {
     backups.value = (await apiFetch<BackupItem[]>('/api/config/backups')) || []
-  } catch {
+  } catch (e: any) {
     backups.value = []
+    backupsError.value = e.message || 'Could not load configuration snapshots'
   } finally {
     backupsLoading.value = false
   }
@@ -266,6 +283,7 @@ async function loadBackups() {
 
 async function createManualBackup() {
   backupsLoading.value = true
+  backupsError.value = ''
   try {
     await apiFetch('/api/config/backups', { method: 'POST' })
     message.value = { type: 'success', text: 'Config backup snapshot created.' }
@@ -279,7 +297,11 @@ async function createManualBackup() {
 
 async function restoreBackup(b: BackupItem) {
   if (connectorPresent.value) { message.value = { type: 'error', text: 'These snapshots belong to local YAML. Switch to local YAML credentials before restoring one.' }; return }
-  if (!confirm(`Restore backup from ${b.created_at}? This will overwrite the current ingress config.`)) return
+  if (confirmRestoreBackupId.value !== b.id) {
+    confirmRestoreBackupId.value = b.id
+    return
+  }
+  confirmRestoreBackupId.value = null
   saving.value = true
   try {
     const latest = await apiFetch<any>('/api/config')
@@ -295,14 +317,33 @@ async function restoreBackup(b: BackupItem) {
 
 // Generate TCP Command
 async function generateTcpCommand() {
+  tcpError.value = ''
+  const host = tcpForm.hostname.trim()
+  const localUrl = tcpForm.local_url.trim()
+  if (!host) {
+    tcpError.value = 'Enter a Cloudflare hostname (e.g. ssh.example.com).'
+    return
+  }
+  if (/[\s/:]/.test(host)) {
+    tcpError.value = 'Enter only the hostname without http://, ports, or paths.'
+    return
+  }
+  if (!localUrl || /\s/.test(localUrl)) {
+    tcpError.value = 'Enter a valid local client binding (e.g. localhost:2222).'
+    return
+  }
+  tcpGenerating.value = true
   try {
     const data = await apiFetch<{ command: string }>('/api/tcp-access/generate', {
       method: 'POST',
-      body: JSON.stringify(tcpForm),
+      body: JSON.stringify({ ...tcpForm, hostname: host, local_url: localUrl }),
     })
     generatedTcpCmd.value = data.command
   } catch (e: any) {
-    generatedTcpCmd.value = `cloudflared access tcp --hostname ${tcpForm.hostname} --url ${tcpForm.local_url}`
+    tcpError.value = e.message || 'Could not generate TCP command from server; showing local CLI command.'
+    generatedTcpCmd.value = `cloudflared access tcp --hostname ${host} --url ${localUrl}`
+  } finally {
+    tcpGenerating.value = false
   }
 }
 
@@ -310,6 +351,8 @@ async function generateTcpCommand() {
 const syncLoading = ref(false)
 const wildcardDomainInput = ref('')
 const wildcardLoading = ref(false)
+const wildcardError = ref('')
+const wildcardSuccess = ref('')
 const syncResults = ref<any[] | null>(null)
 
 async function loadBackendCfSettings() {
@@ -325,8 +368,12 @@ async function loadBackendCfSettings() {
 }
 
 async function saveCfApiCredentials() {
-  cfApiLoading.value = true
   cfApiError.value = ''
+  if (!cfApiHasToken.value && !cfApiToken.value.trim()) {
+    cfApiError.value = 'Enter a Cloudflare API token before saving.'
+    return
+  }
+  cfApiLoading.value = true
   try {
     if (cfAccountId.value) {
       localStorage.setItem('docktun_cf_account_id', cfAccountId.value)
@@ -338,15 +385,17 @@ async function saveCfApiCredentials() {
     await apiFetch('/api/cloudflare/settings', {
       method: 'POST',
       body: JSON.stringify({
-        api_token: cfApiToken.value,
-        account_id: cfAccountId.value,
-        zone_id: cfZoneId.value,
+        api_token: cfApiToken.value.trim(),
+        account_id: cfAccountId.value.trim(),
+        zone_id: cfZoneId.value.trim(),
       }),
     })
 
     cfApiSuccess.value = true
+    cfApiToken.value = ''
     await loadBackendCfSettings()
     await fetchRemoteTunnelInfo()
+    await fetchAccessApps()
     if (connectorPresent.value) await fetchRemoteConfiguration()
     setTimeout(() => (cfApiSuccess.value = false), 3500)
   } catch (err: any) {
@@ -359,21 +408,28 @@ async function saveCfApiCredentials() {
 const dnsInspectHost = ref('')
 const dnsInspectLoading = ref(false)
 const dnsInspectResult = ref<any>(null)
+const dnsInspectError = ref('')
+const dnsInspectSuccess = ref('')
 const dnsReplaceLoading = ref(false)
+const confirmReplaceDns = ref(false)
 
 async function inspectDnsRecord() {
-  const host = dnsInspectHost.value.trim()
+  const host = dnsInspectHost.value.trim().replace(/^https?:\/\//i, '').split('/')[0]
+  dnsInspectError.value = ''
+  dnsInspectSuccess.value = ''
+  confirmReplaceDns.value = false
   if (!host) {
-    alert('Please enter or select a hostname to inspect')
+    dnsInspectError.value = 'Enter a subdomain hostname to inspect (e.g. app.yourdomain.com).'
     return
   }
+  dnsInspectHost.value = host
   dnsInspectLoading.value = true
   dnsInspectResult.value = null
   try {
     const res = await apiFetch<any>(`/api/cloudflare/dns-check?hostname=${encodeURIComponent(host)}`)
     dnsInspectResult.value = res
   } catch (err: any) {
-    alert(err.message || 'Failed to inspect Cloudflare DNS record')
+    dnsInspectError.value = err.message || 'Failed to inspect Cloudflare DNS record'
   } finally {
     dnsInspectLoading.value = false
   }
@@ -382,17 +438,23 @@ async function inspectDnsRecord() {
 async function forceReplaceDnsRecord() {
   const host = dnsInspectHost.value.trim()
   if (!host) return
-  if (!confirm(`Are you sure you want to delete any existing old DNS records for ${host} and point it to this DockTun tunnel?`)) return
+  if (!confirmReplaceDns.value) {
+    confirmReplaceDns.value = true
+    return
+  }
+  confirmReplaceDns.value = false
   dnsReplaceLoading.value = true
+  dnsInspectError.value = ''
+  dnsInspectSuccess.value = ''
   try {
     const res = await apiFetch<any>('/api/cloudflare/dns-replace', {
       method: 'POST',
       body: JSON.stringify({ hostname: host }),
     })
-    alert(res.message || 'DNS record successfully replaced!')
     await inspectDnsRecord()
+    dnsInspectSuccess.value = res.message || `DNS record for ${host} replaced and routed to this tunnel.`
   } catch (err: any) {
-    alert(err.message || 'Failed to replace DNS record')
+    dnsInspectError.value = err.message || 'Failed to replace DNS record'
   } finally {
     dnsReplaceLoading.value = false
   }
@@ -431,21 +493,26 @@ async function syncAllDnsRoutes(force = false) {
 }
 
 async function createWildcardRoute() {
-  const dom = wildcardDomainInput.value.trim()
-  if (!dom) {
-    alert('Please enter your root domain (e.g. yourdomain.com)')
+  wildcardError.value = ''
+  wildcardSuccess.value = ''
+  const dom = wildcardDomainInput.value.trim().replace(/^https?:\/\//i, '').replace(/^\*\./, '').split('/')[0]
+  if (!dom || !dom.includes('.') || /\s/.test(dom)) {
+    wildcardError.value = 'Enter a valid root domain (e.g. yourdomain.com).'
     return
   }
+  wildcardDomainInput.value = dom
   wildcardLoading.value = true
   try {
     const res = await apiFetch<any>('/api/cloudflare/create-wildcard', {
       method: 'POST',
       body: JSON.stringify({ domain: dom }),
     })
-    message.value = { type: 'success', text: res.message || `Wildcard *.${dom} created in Cloudflare!` }
+    const okMsg = res.message || `Wildcard *.${dom} created in Cloudflare!`
+    wildcardSuccess.value = okMsg
+    message.value = { type: 'success', text: okMsg }
     setTimeout(() => (message.value = null), 6000)
   } catch (err: any) {
-    message.value = { type: 'error', text: 'Failed to create wildcard: ' + err.message }
+    wildcardError.value = 'Failed to create wildcard: ' + err.message
   } finally {
     wildcardLoading.value = false
   }
@@ -481,6 +548,10 @@ interface AccessApp {
 
 const accessApps = ref<AccessApp[]>([])
 const loadingAccessApps = ref(false)
+const accessAppsError = ref('')
+const accessAppError = ref('')
+const accessAppSuccess = ref('')
+const confirmDeleteAccessId = ref<string | null>(null)
 const newAccessAppHost = ref('')
 const newAccessAppEmails = ref('')
 const newAccessAppAuthType = ref<'email' | 'domain' | 'everyone' | 'ip' | 'bypass_ip'>('email')
@@ -490,22 +561,30 @@ const creatingAccessApp = ref(false)
 async function fetchAccessApps() {
   if (!cfApiHasToken.value && !cfApiToken.value) return
   loadingAccessApps.value = true
+  accessAppsError.value = ''
   try {
     const data = await apiFetch<AccessApp[]>('/api/cloudflare/access-apps')
     if (Array.isArray(data)) {
       accessApps.value = data
     }
   } catch (err: any) {
-    console.error('Failed to query Zero Trust Access applications:', err)
+    accessAppsError.value = err.message || 'Failed to query Zero Trust Access applications'
   } finally {
     loadingAccessApps.value = false
   }
 }
 
 async function createAccessApp() {
-  const host = newAccessAppHost.value.trim()
-  if (!host) {
-    alert('Please enter a hostname (e.g. sonarr.yourdomain.com)')
+  accessAppError.value = ''
+  accessAppSuccess.value = ''
+  const host = newAccessAppHost.value.trim().replace(/^https?:\/\//i, '').split('/')[0]
+  if (!host || /\s/.test(host)) {
+    accessAppError.value = 'Enter a valid hostname (e.g. sonarr.yourdomain.com).'
+    return
+  }
+  const policyValues = newAccessAppEmails.value.trim()
+  if (newAccessAppAuthType.value !== 'everyone' && !policyValues) {
+    accessAppError.value = 'Enter at least one allowed email, domain, or IP/CIDR for this authentication policy.'
     return
   }
   creatingAccessApp.value = true
@@ -515,27 +594,35 @@ async function createAccessApp() {
       body: JSON.stringify({
         hostname: host,
         auth_type: newAccessAppAuthType.value,
-        emails: newAccessAppEmails.value.trim(),
+        emails: policyValues,
         session_duration: newAccessAppSession.value,
       }),
     })
     newAccessAppHost.value = ''
     newAccessAppEmails.value = ''
+    accessAppSuccess.value = `Zero Trust Access wall enabled for ${host}.`
     await fetchAccessApps()
   } catch (err: any) {
-    alert(err.message || 'Failed to create Zero Trust Access application')
+    accessAppError.value = err.message || 'Failed to create Zero Trust Access application'
   } finally {
     creatingAccessApp.value = false
   }
 }
 
 async function deleteAccessApp(id: string, name: string) {
-  if (!confirm(`Remove Zero Trust Access protection for ${name}?`)) return
+  accessAppError.value = ''
+  accessAppSuccess.value = ''
+  if (confirmDeleteAccessId.value !== id) {
+    confirmDeleteAccessId.value = id
+    return
+  }
+  confirmDeleteAccessId.value = null
   try {
     await apiFetch(`/api/cloudflare/access-apps/${id}`, { method: 'DELETE' })
+    accessAppSuccess.value = `Removed Zero Trust Access protection for ${name}.`
     await fetchAccessApps()
   } catch (err: any) {
-    alert(err.message || 'Failed to delete Zero Trust application')
+    accessAppError.value = err.message || 'Failed to delete Zero Trust application'
   }
 }
 
@@ -627,7 +714,8 @@ onUnmounted(() => {
         </button>
         <button
           @click="loadConfig"
-          class="cyber-btn flex items-center gap-1.5 text-xs text-slate-700"
+          :disabled="saving"
+          class="cyber-btn-secondary flex items-center gap-1.5 text-xs text-slate-700"
         >
           <RefreshCw class="h-3.5 w-3.5" />
           <span>Reload</span>
@@ -637,9 +725,9 @@ onUnmounted(() => {
     <!-- Mini actions bar when embedded in RemoteAccessView -->
     <div v-else class="flex flex-wrap items-center justify-between gap-3 pb-1">
       <div class="flex items-center gap-2 text-xs text-slate-600">
-        <span class="inline-flex items-center gap-1.5 font-medium" :class="tunnelStatus?.running ? 'text-emerald-700' : 'text-slate-500'">
+        <span class="inline-flex items-center gap-1.5 font-medium" :class="tunnelStatus?.running ? 'text-emerald-700' : 'text-slate-600'">
           <span class="h-2 w-2 rounded-full" :class="tunnelStatus?.running ? 'bg-emerald-500 animate-pulse' : 'bg-slate-400'"></span>
-          {{ tunnelStatus?.running ? 'Cloudflare (Argo) Tunnel Running' : 'Cloudflare (Argo) Tunnel Stopped' }}
+          {{ tunnelStatus?.running ? 'Cloudflare (Argo) Tunnel Running' : tunnelStatus?.status === 'disabled' ? 'Cloudflare (Argo) Tunnel Optional' : 'Cloudflare (Argo) Tunnel Stopped' }}
         </span>
         <span v-if="connectorPresent" class="text-slate-300">·</span>
         <span v-if="connectorPresent" class="inline-flex items-center gap-1 text-[11px] text-emerald-700 font-medium">✓ Connector token active</span>
@@ -648,7 +736,7 @@ onUnmounted(() => {
         <button
           @click="controlProvider(tunnelStatus?.running ? 'stop' : 'start')"
           :disabled="saving"
-          class="cyber-btn-secondary text-xs"
+          :class="tunnelStatus?.running ? 'cyber-btn-secondary text-xs' : 'cyber-btn text-xs'"
         >
           {{ saving ? 'Working…' : tunnelStatus?.running ? 'Disable Cloudflare' : 'Enable Cloudflare' }}
         </button>
@@ -663,6 +751,7 @@ onUnmounted(() => {
         </button>
         <button
           @click="loadConfig"
+          :disabled="saving"
           class="cyber-btn-secondary flex items-center gap-1.5 text-xs text-slate-700"
         >
           <RefreshCw class="h-3.5 w-3.5" />
@@ -751,7 +840,7 @@ onUnmounted(() => {
           <RotateCcw class="h-3 w-3 text-red-600" :class="syncLoading ? 'animate-spin' : ''" />
           <span>Force Overwrite Now</span>
         </button>
-        <button @click="message = null" class="text-slate-600 hover:text-slate-800">
+        <button @click="message = null" aria-label="Dismiss message" class="rounded px-1.5 py-0.5 text-slate-600 hover:bg-black/5 hover:text-slate-800">
           &times;
         </button>
       </div>
@@ -769,19 +858,19 @@ onUnmounted(() => {
             <Globe class="h-4 w-4 text-cyan-600" />
           </div>
           <div class="font-mono text-sm font-bold text-slate-900 truncate" :title="tunnelId">
-            {{ tunnelId || 'Loading…' }}
+            {{ tunnelId || 'Not configured' }}
           </div>
           <div class="flex items-center gap-2 text-[11px] text-slate-600">
             <span class="rounded bg-slate-100 px-1.5 py-0.5 text-slate-700 font-mono">{{ protocol }}</span>
             <span
               class="flex items-center gap-1 font-semibold"
-              :class="tunnelStatus?.running ? 'text-emerald-600' : 'text-red-600'"
+              :class="tunnelStatus?.running ? 'text-emerald-600' : tunnelStatus?.status === 'disabled' ? 'text-slate-600' : 'text-red-600'"
             >
               <span
                 class="h-2 w-2 rounded-full"
-                :class="tunnelStatus?.running ? 'bg-emerald-400 animate-pulse' : 'bg-red-400'"
+                :class="tunnelStatus?.running ? 'bg-emerald-500 animate-pulse' : tunnelStatus?.status === 'disabled' ? 'bg-slate-400' : 'bg-red-500'"
               ></span>
-              {{ tunnelStatus?.running ? 'Active' : (tunnelStatus?.status ? `Degraded (${tunnelStatus.status})` : 'Degraded') }}
+              {{ tunnelStatus?.running ? 'Active' : tunnelStatus?.status === 'disabled' ? 'Optional' : (tunnelStatus?.status ? `Degraded (${tunnelStatus.status})` : 'Stopped') }}
             </span>
           </div>
         </div>
@@ -802,9 +891,9 @@ onUnmounted(() => {
         <div class="cyber-card p-4 space-y-2">
           <div class="flex items-center justify-between text-xs text-slate-600">
             <span class="uppercase tracking-wider font-semibold text-[10px]">Active Edge Conns</span>
-            <Network class="h-4 w-4 text-violet-400" />
+            <Network class="h-4 w-4 text-violet-600" />
           </div>
-          <div class="text-2xl font-bold font-mono text-violet-300">
+          <div class="text-2xl font-bold font-mono text-violet-700">
             {{ tunnelStatus?.running ? (metrics?.active_connections ?? 0) : 0 }}
           </div>
           <p class="text-[11px] text-slate-500">QUIC / HTTP2 streams to Cloudflare edge</p>
@@ -839,9 +928,9 @@ onUnmounted(() => {
         <div class="cyber-card p-4 space-y-2">
           <div class="flex items-center justify-between text-xs text-slate-600">
             <span class="uppercase tracking-wider font-semibold text-[10px]">Active Edge Conns</span>
-            <Network class="h-4 w-4 text-violet-400" />
+            <Network class="h-4 w-4 text-violet-600" />
           </div>
-          <div class="text-2xl font-bold font-mono text-violet-300">
+          <div class="text-2xl font-bold font-mono text-violet-700">
             {{ tunnelStatus?.running ? (metrics?.active_connections ?? 0) : 0 }}
           </div>
           <p class="text-[11px] text-slate-500">QUIC / HTTP2 streams to Cloudflare edge</p>
@@ -855,7 +944,7 @@ onUnmounted(() => {
             <h2 class="font-semibold text-slate-900">Cloudflare connector</h2>
             <p class="text-sm text-slate-600">{{ tunnelStatus?.running ? 'Running' : 'Stopped' }} · Independent of Tailscale and WireGuard.</p>
           </div>
-          <button class="cyber-btn" :disabled="saving" @click="controlProvider(tunnelStatus?.running ? 'stop' : 'start')">
+          <button :class="tunnelStatus?.running ? 'cyber-btn-secondary' : 'cyber-btn'" :disabled="saving" @click="controlProvider(tunnelStatus?.running ? 'stop' : 'start')">
             {{ saving ? 'Working…' : tunnelStatus?.running ? 'Disable Cloudflare' : 'Enable Cloudflare' }}
           </button>
         </div>
@@ -884,19 +973,19 @@ onUnmounted(() => {
 
       <!-- Diagnostic Alert Banner when Tunnel is Degraded -->
       <div
-        v-if="tunnelStatus && !tunnelStatus.running && !['stopped', 'created', 'not installed'].includes(tunnelStatus.status)"
-        class="rounded-lg border border-red-900/60 bg-red-50/40 p-4 text-xs text-red-200 flex flex-col sm:flex-row sm:items-start justify-between gap-3"
+        v-if="tunnelStatus && !tunnelStatus.running && !['stopped', 'created', 'not installed', 'disabled'].includes(tunnelStatus.status)"
+        class="rounded-xl border border-red-200 bg-red-50 p-4 text-xs text-red-900 flex flex-col sm:flex-row sm:items-start justify-between gap-3"
       >
         <div class="flex items-start gap-2.5">
           <AlertCircle class="h-4 w-4 text-red-600 mt-0.5 shrink-0" />
           <div class="space-y-1.5">
-            <p class="font-semibold text-red-700">
+            <p class="font-semibold text-red-800">
               Cloudflare Tunnel Daemon is {{ tunnelStatus.status || 'degraded' }}
             </p>
-            <p v-if="tunnelStatus.last_error" class="font-mono text-[11px] text-red-700/90 bg-red-50/70 p-2.5 rounded border border-red-900/40 whitespace-pre-wrap leading-relaxed">
+            <p v-if="tunnelStatus.last_error" class="font-mono text-[11px] text-red-800 bg-white/80 p-2.5 rounded-lg border border-red-200 whitespace-pre-wrap leading-relaxed">
               {{ tunnelStatus.last_error }}
             </p>
-            <p v-else class="text-slate-600 text-[11px]">
+            <p v-else class="text-red-700 text-[11px]">
               The container is not active. Check credentials in /etc/cloudflared/credentials.json or restart the tunnel daemon.
             </p>
           </div>
@@ -904,7 +993,7 @@ onUnmounted(() => {
         <button
           @click="restartTunnel"
           :disabled="saving"
-          class="cyber-btn text-xs flex items-center gap-1.5 py-1 px-3 border-red-800 bg-red-50/60 hover:bg-red-100/70 text-red-200 shrink-0 self-start sm:self-auto"
+          class="cyber-btn-danger text-xs flex items-center gap-1.5 shrink-0 self-start sm:self-auto"
         >
           <RotateCcw class="h-3 w-3" :class="saving ? 'animate-spin' : ''" />
           <span>Restart Daemon</span>
@@ -944,12 +1033,19 @@ onUnmounted(() => {
             class="cyber-btn-secondary text-xs flex items-center gap-1.5"
           >
             <RefreshCw class="h-3 w-3" :class="healthLoading ? 'animate-spin' : ''" />
-            <span>Check Latency</span>
+            <span>{{ healthLoading ? 'Checking…' : 'Check Latency' }}</span>
           </button>
         </div>
 
-        <p v-if="healthError" role="alert" class="text-sm text-red-600">{{ healthError }}</p>
-        <div v-if="health.length === 0 && !healthLoading && !healthError" class="text-xs text-slate-500 py-4 text-center font-mono">
+        <div v-if="healthError" role="alert" class="rounded-lg border border-red-200 bg-red-50 p-3 text-xs text-red-800 flex items-center justify-between gap-2">
+          <span>{{ healthError }}</span>
+          <button type="button" class="cyber-btn-secondary text-[11px]" @click="fetchHealth">Retry</button>
+        </div>
+        <div v-else-if="healthLoading && health.length === 0" role="status" class="flex items-center justify-center gap-2 py-6 text-xs text-slate-500">
+          <RefreshCw class="h-3.5 w-3.5 animate-spin text-cyan-600" />
+          <span>Probing configured ingress targets…</span>
+        </div>
+        <div v-else-if="health.length === 0" class="rounded-xl border border-dashed border-slate-200 bg-slate-50/50 py-6 text-center text-xs text-slate-500 font-mono">
           No probeable ingress targets are configured.
         </div>
 
@@ -988,7 +1084,7 @@ onUnmounted(() => {
               <span class="text-slate-600">{{ h.latency }}</span>
               <span
                 class="rounded border px-2 py-0.5 text-[10px] uppercase font-semibold"
-                :class="h.status === 'up' ? 'border-emerald-500/40 bg-emerald-500/10 text-emerald-600' : 'border-red-500/40 bg-red-500/10 text-red-600'"
+                :class="h.status === 'up' ? 'border-emerald-500/40 bg-emerald-500/10 text-emerald-700' : 'border-red-500/40 bg-red-500/10 text-red-700'"
               >
                 {{ h.status }}
               </span>
@@ -1015,15 +1111,15 @@ onUnmounted(() => {
     <!-- ======================================================== -->
     <div v-if="activeTab === 'tcp'" class="space-y-5">
       <!-- Architectural Note: Free Tier TCP/UDP Reality, Workarounds & Playit.gg -->
-      <div class="cyber-card p-5 border-amber-500/30 bg-gradient-to-br from-slate-900/90 via-slate-950 to-amber-950/20 max-w-3xl space-y-3">
+      <div class="cyber-card p-5 border-amber-200 bg-gradient-to-br from-amber-50/70 via-white to-amber-50/30 max-w-3xl space-y-3">
         <div class="flex items-start gap-3">
           <div class="p-2 rounded-lg bg-amber-500/10 border border-amber-500/30 text-amber-600 mt-0.5 shrink-0">
             <Info class="h-5 w-5" />
           </div>
           <div class="space-y-2 text-xs flex-1">
-            <div class="flex items-center gap-2">
+            <div class="flex flex-wrap items-center gap-2">
               <h3 class="font-bold text-slate-900 text-sm">Protocol Architecture: Free Tier Limitations & Workarounds</h3>
-              <span class="text-[10px] uppercase font-mono px-2 py-0.5 rounded bg-amber-500/20 text-amber-700 border border-amber-500/30">
+              <span class="text-[10px] uppercase font-mono px-2 py-0.5 rounded bg-amber-500/15 text-amber-800 border border-amber-300">
                 Architectural Note
               </span>
             </div>
@@ -1033,18 +1129,18 @@ onUnmounted(() => {
               Cloudflare edge public proxies listen only on HTTP/HTTPS ports (80/443).
             </p>
             <div class="grid grid-cols-1 md:grid-cols-2 gap-3 pt-1">
-              <div class="p-3 rounded-lg bg-slate-50/70 border border-slate-200 space-y-1.5">
+              <div class="p-3 rounded-lg bg-white border border-slate-200 space-y-1.5">
                 <div class="text-[11px] font-semibold text-cyan-700 flex items-center gap-1.5">
                   <Terminal class="h-3.5 w-3.5" />
                   <span>The `cloudflared access tcp` Workaround</span>
                 </div>
                 <p class="text-[11px] text-slate-600 leading-normal">
                   Wraps raw TCP into a WebSocket stream over port 443 through Cloudflare edge.
-                  <strong class="text-slate-700 block mt-1">Requirement:</strong> The client machine must run <code class="text-cyan-600 font-mono">cloudflared access tcp</code> locally. Excellent for personal SSH, RDP, and DB admin.
+                  <strong class="text-slate-700 block mt-1">Requirement:</strong> The client machine must run <code class="text-cyan-700 font-mono">cloudflared access tcp</code> locally. Excellent for personal SSH, RDP, and DB admin.
                 </p>
               </div>
 
-              <div class="p-3 rounded-lg bg-slate-50/70 border border-slate-200 space-y-1.5">
+              <div class="p-3 rounded-lg bg-white border border-slate-200 space-y-1.5">
                 <div class="text-[11px] font-semibold text-rose-700 flex items-center gap-1.5">
                   <Gamepad2 class="h-3.5 w-3.5" />
                   <span>Gaming & Raw UDP (Minecraft, Rust, Palworld)</span>
@@ -1055,7 +1151,7 @@ onUnmounted(() => {
               </div>
             </div>
 
-            <div class="p-3 rounded-lg bg-indigo-50/40 border border-indigo-500/30 text-[11px] text-slate-700 flex flex-col sm:flex-row sm:items-center justify-between gap-2 mt-1">
+            <div class="p-3 rounded-lg bg-indigo-50/70 border border-indigo-200 text-[11px] text-slate-700 flex flex-col sm:flex-row sm:items-center justify-between gap-2 mt-1">
               <div class="flex items-center gap-2">
                 <Gamepad2 class="h-4 w-4 text-indigo-600 shrink-0" />
                 <span>
@@ -1090,6 +1186,7 @@ onUnmounted(() => {
               type="text"
               placeholder="ssh.example.com or db.example.com"
               class="cyber-input text-xs font-mono"
+              @input="tcpError = ''"
             />
           </div>
 
@@ -1102,6 +1199,7 @@ onUnmounted(() => {
               type="text"
               placeholder="localhost:2222 or 127.0.0.1:5432"
               class="cyber-input text-xs font-mono"
+              @input="tcpError = ''"
             />
           </div>
 
@@ -1109,31 +1207,36 @@ onUnmounted(() => {
             <label class="mb-1.5 block text-[10px] font-semibold uppercase tracking-wider text-slate-600">
               Execution Mode
             </label>
-            <div class="flex gap-4 text-xs font-mono">
+            <div class="flex flex-wrap gap-4 text-xs font-mono">
               <label class="flex items-center gap-2 cursor-pointer">
-                <input type="radio" v-model="tcpForm.mode" value="foreground" class="accent-cyan-400" />
+                <input type="radio" v-model="tcpForm.mode" value="foreground" class="accent-indigo-600" />
                 <span>Foreground (Interactive shell)</span>
               </label>
               <label class="flex items-center gap-2 cursor-pointer">
-                <input type="radio" v-model="tcpForm.mode" value="nohup" class="accent-cyan-400" />
+                <input type="radio" v-model="tcpForm.mode" value="nohup" class="accent-indigo-600" />
                 <span>Nohup (Background process)</span>
               </label>
               <label class="flex items-center gap-2 cursor-pointer">
-                <input type="radio" v-model="tcpForm.mode" value="systemd" class="accent-cyan-400" />
+                <input type="radio" v-model="tcpForm.mode" value="systemd" class="accent-indigo-600" />
                 <span>Systemd (Persistent service unit)</span>
               </label>
             </div>
           </div>
         </div>
 
-        <div class="pt-2">
-          <button @click="generateTcpCommand" class="cyber-btn text-xs text-cyan-700">
-            Generate Client Command
+        <div v-if="tcpError" role="alert" class="rounded-lg border border-amber-200 bg-amber-50 p-3 text-xs text-amber-900 flex items-center gap-2">
+          <AlertCircle class="h-4 w-4 text-amber-700 shrink-0" />
+          <span>{{ tcpError }}</span>
+        </div>
+
+        <div class="pt-1">
+          <button @click="generateTcpCommand" :disabled="tcpGenerating" class="cyber-btn text-xs">
+            {{ tcpGenerating ? 'Generating…' : 'Generate Client Command' }}
           </button>
         </div>
 
         <!-- Output Code Box -->
-        <div v-if="generatedTcpCmd" class="mt-4 rounded-xl border border-cyan-500/30 bg-slate-50 p-4 relative">
+        <div v-if="generatedTcpCmd" class="mt-4 rounded-xl border border-cyan-200 bg-slate-50 p-4 relative">
           <div class="flex items-center justify-between pb-2 mb-2 border-b border-slate-200 text-[11px] text-slate-600 font-mono">
             <span>Run on your client machine:</span>
             <button
@@ -1142,10 +1245,10 @@ onUnmounted(() => {
             >
               <Check v-if="copiedKey === 'tcp'" class="h-3 w-3 text-emerald-600 mr-1" />
               <Copy v-else class="h-3 w-3 mr-1" />
-              <span>Copy</span>
+              <span>{{ copiedKey === 'tcp' ? 'Copied' : 'Copy' }}</span>
             </button>
           </div>
-          <pre class="font-mono text-xs text-cyan-700 whitespace-pre-wrap leading-relaxed">{{ generatedTcpCmd }}</pre>
+          <pre class="font-mono text-xs text-cyan-800 whitespace-pre-wrap leading-relaxed">{{ generatedTcpCmd }}</pre>
         </div>
       </div>
     </div>
@@ -1187,6 +1290,7 @@ onUnmounted(() => {
                 type="password"
                 :placeholder="cfApiHasToken ? 'Configured: ' + cfApiMaskedToken + ' (enter new value to override)' : 'Bearer Token with Cloudflare Tunnel & DNS permissions'"
                 class="cyber-input text-xs font-mono"
+                @input="cfApiError = ''"
               />
             </div>
 
@@ -1214,18 +1318,18 @@ onUnmounted(() => {
                 placeholder="Domain Overview → API → Zone ID"
                 class="cyber-input text-xs font-mono"
               />
-            <p id="zone-id-help" class="text-xs text-slate-600">Enter the domain’s Zone ID from Cloudflare → your domain → Overview → API. <strong>Entering your Zone ID allows you to safely omit Zone Read permissions from your API token!</strong> DNS Edit/Write is still required to create CNAME records.</p>
+              <p id="zone-id-help" class="mt-1.5 text-[11px] text-slate-600">Enter the domain’s Zone ID from Cloudflare → your domain → Overview → API. <strong>Entering your Zone ID allows you to safely omit Zone Read permissions from your API token!</strong> DNS Edit/Write is still required to create CNAME records.</p>
             </div>
           </div>
 
-          <div class="flex items-center gap-3 pt-1">
+          <div class="flex flex-wrap items-center gap-3 pt-1">
             <button
               @click="saveCfApiCredentials"
               :disabled="cfApiLoading"
-              class="cyber-btn text-xs text-cyan-700"
+              class="cyber-btn text-xs flex items-center gap-1.5"
             >
-              <RefreshCw v-if="cfApiLoading" class="h-3 w-3 animate-spin mr-1" />
-              <span>Save & Query Cloudflare API</span>
+              <RefreshCw v-if="cfApiLoading" class="h-3.5 w-3.5 animate-spin" />
+              <span>{{ cfApiLoading ? 'Saving…' : 'Save & Query Cloudflare API' }}</span>
             </button>
             <button
               v-if="cfApiHasToken || cfApiToken"
@@ -1236,19 +1340,27 @@ onUnmounted(() => {
               <RefreshCw class="h-3 w-3" :class="cfApiLoading ? 'animate-spin' : ''" />
               <span>Query Remote Status</span>
             </button>
-            <span v-if="cfApiSuccess" class="text-xs text-emerald-600 font-medium">Credentials saved!</span>
+            <span v-if="cfApiSuccess" class="text-xs text-emerald-600 font-medium flex items-center gap-1">
+              <CheckCircle2 class="h-3.5 w-3.5" /> Credentials saved!
+            </span>
           </div>
 
-          <div v-if="cfApiError" class="rounded-lg border border-red-500/40 bg-red-50/20 p-3 text-xs text-red-700 font-mono">
-            {{ cfApiError }}
+          <div v-if="cfApiError" role="alert" class="rounded-lg border border-red-200 bg-red-50 p-3 text-xs text-red-800 font-mono flex items-center justify-between gap-2">
+            <span>{{ cfApiError }}</span>
+            <button type="button" class="text-red-700 hover:text-red-900 px-1" aria-label="Dismiss error" @click="cfApiError = ''">&times;</button>
           </div>
         </div>
 
+        <div v-if="!cfApiToken && !cfApiHasToken" class="rounded-xl border border-amber-200 bg-amber-50/70 p-3 text-xs text-amber-900 flex items-center gap-2">
+          <AlertCircle class="h-4 w-4 text-amber-700 shrink-0" />
+          <span>Save a Cloudflare API token above to enable automated DNS sync, wildcard creation, and Zero Trust Access management.</span>
+        </div>
+
         <!-- Automated DNS Management Actions Card -->
-        <div class="rounded-xl border border-cyan-900/40 bg-cyan-50/20 p-4 space-y-3">
+        <div class="rounded-xl border border-cyan-200 bg-cyan-50/30 p-4 space-y-3">
           <div class="flex items-center gap-2">
             <Zap class="h-4 w-4 text-cyan-600" />
-            <h3 class="text-xs font-bold uppercase tracking-wider text-cyan-700">Automated DNS Route Management</h3>
+            <h3 class="text-xs font-bold uppercase tracking-wider text-cyan-800">Automated DNS Route Management</h3>
           </div>
           <p class="text-xs text-slate-600">
             DockTun automatically uses your API Token to create or update Cloudflare CNAME records (<code class="text-cyan-700 font-mono">{{ tunnelId || 'tunnel-id' }}.cfargotunnel.com</code>) whenever you expose containers or save ingress routes.
@@ -1258,7 +1370,7 @@ onUnmounted(() => {
             <button
               @click="syncAllDnsRoutes(false)"
               :disabled="syncLoading || (!cfApiToken && !cfApiHasToken)"
-              class="cyber-btn text-xs flex items-center gap-1.5 text-cyan-700 border-cyan-600 bg-cyan-50/40 hover:bg-cyan-100/60 disabled:opacity-50"
+              class="cyber-btn-secondary text-xs flex items-center gap-1.5 text-cyan-800 border-cyan-300 bg-white hover:bg-cyan-50 disabled:opacity-50"
               title="Verify and update DNS records for all configured ingress routes"
             >
               <RefreshCw class="h-3.5 w-3.5" :class="syncLoading ? 'animate-spin' : ''" />
@@ -1268,7 +1380,7 @@ onUnmounted(() => {
             <button
               @click="syncAllDnsRoutes(true)"
               :disabled="syncLoading || (!cfApiToken && !cfApiHasToken)"
-              class="cyber-btn-secondary text-xs flex items-center gap-1.5 text-amber-700 border-amber-300 hover:bg-amber-50 disabled:opacity-50"
+              class="cyber-btn-secondary text-xs flex items-center gap-1.5 text-amber-800 border-amber-300 bg-white hover:bg-amber-50 disabled:opacity-50"
               title="Purge conflicting old DNS records from other tunnels and recreate fresh CNAMEs"
             >
               <RotateCcw class="h-3.5 w-3.5 text-amber-600" />
@@ -1277,7 +1389,7 @@ onUnmounted(() => {
           </div>
 
           <!-- DNS Record Conflict Inspector & Overwrite Tool -->
-          <div class="pt-3 border-t border-cyan-900/30 space-y-3">
+          <div class="pt-3 border-t border-cyan-200 space-y-3">
             <div class="text-[11px] font-semibold text-slate-800 flex items-center gap-1.5">
               <Search class="h-3.5 w-3.5 text-cyan-600" />
               <span>Subdomain DNS Record Inspector & Conflict Resolver:</span>
@@ -1292,16 +1404,27 @@ onUnmounted(() => {
                 type="text"
                 placeholder="e.g. mediastorm.yourdomain.com"
                 class="cyber-input text-xs font-mono max-w-sm flex-1"
+                @input="dnsInspectError = ''"
                 @keyup.enter="inspectDnsRecord"
               />
               <button
                 @click="inspectDnsRecord"
                 :disabled="dnsInspectLoading || !dnsInspectHost.trim()"
-                class="cyber-btn text-xs flex items-center gap-1.5 text-cyan-700 border-cyan-600 bg-cyan-50/40 hover:bg-cyan-100/60 disabled:opacity-50"
+                class="cyber-btn-secondary text-xs flex items-center gap-1.5 text-cyan-800 border-cyan-300 bg-white hover:bg-cyan-50 disabled:opacity-50"
               >
                 <Search class="h-3.5 w-3.5" :class="dnsInspectLoading ? 'animate-spin' : ''" />
                 <span>{{ dnsInspectLoading ? 'Checking…' : 'Inspect DNS' }}</span>
               </button>
+            </div>
+
+            <div v-if="dnsInspectError" role="alert" class="rounded-lg border border-red-200 bg-red-50 p-2.5 text-xs text-red-800 flex items-center justify-between gap-2">
+              <span>{{ dnsInspectError }}</span>
+              <button type="button" class="text-red-700 hover:text-red-900 px-1" aria-label="Dismiss error" @click="dnsInspectError = ''">&times;</button>
+            </div>
+
+            <div v-if="dnsInspectSuccess" role="status" class="rounded-lg border border-emerald-200 bg-emerald-50 p-2.5 text-xs text-emerald-800 flex items-center justify-between gap-2">
+              <span>{{ dnsInspectSuccess }}</span>
+              <button type="button" class="text-emerald-700 hover:text-emerald-900 px-1" aria-label="Dismiss message" @click="dnsInspectSuccess = ''">&times;</button>
             </div>
 
             <!-- Inspection Result Card -->
@@ -1344,30 +1467,41 @@ onUnmounted(() => {
                     <span class="text-slate-500">&rarr;</span>
                     <span class="text-slate-700 ml-1 font-mono">{{ rec.content }}</span>
                   </div>
-                  <span class="text-[10px] text-slate-400">{{ rec.proxied ? 'Proxied' : 'DNS Only' }}</span>
+                  <span class="text-[10px] text-slate-500">{{ rec.proxied ? 'Proxied' : 'DNS Only' }}</span>
                 </div>
               </div>
 
               <!-- Overwrite / Replace Action Button -->
-              <div class="pt-2 flex items-center justify-between">
-                <span class="text-[11px] text-slate-500">
-                  {{ dnsInspectResult.is_configured_correct ? 'Everything is correctly routed to this tunnel.' : 'Replace with this DockTun tunnel?' }}
+              <div class="pt-2 flex flex-wrap items-center justify-between gap-2">
+                <span class="text-[11px] text-slate-600">
+                  {{ dnsInspectResult.is_configured_correct ? 'Everything is correctly routed to this tunnel.' : 'Replace existing record with this DockTun tunnel?' }}
                 </span>
-                <button
-                  v-if="!dnsInspectResult.is_configured_correct"
-                  @click="forceReplaceDnsRecord"
-                  :disabled="dnsReplaceLoading"
-                  class="cyber-btn text-xs flex items-center gap-1.5 text-white bg-indigo-600 hover:bg-indigo-700 px-3 py-1.5 rounded-lg font-sans font-medium"
-                >
-                  <RotateCcw class="h-3 w-3" :class="dnsReplaceLoading ? 'animate-spin' : ''" />
-                  <span>{{ dnsReplaceLoading ? 'Replacing…' : 'Delete Old Record & Route to DockTun' }}</span>
-                </button>
+                <div v-if="!dnsInspectResult.is_configured_correct" class="flex items-center gap-2">
+                  <button
+                    v-if="confirmReplaceDns"
+                    type="button"
+                    @click="confirmReplaceDns = false"
+                    :disabled="dnsReplaceLoading"
+                    class="cyber-btn-secondary text-xs font-sans"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    @click="forceReplaceDnsRecord"
+                    :disabled="dnsReplaceLoading"
+                    class="cyber-btn text-xs flex items-center gap-1.5 font-sans"
+                    :class="confirmReplaceDns ? 'bg-rose-600 hover:bg-rose-700' : ''"
+                  >
+                    <RotateCcw class="h-3 w-3" :class="dnsReplaceLoading ? 'animate-spin' : ''" />
+                    <span>{{ dnsReplaceLoading ? 'Replacing…' : confirmReplaceDns ? 'Confirm Delete & Route' : 'Delete Old Record & Route to DockTun' }}</span>
+                  </button>
+                </div>
               </div>
             </div>
           </div>
 
           <!-- Wildcard Route Creator -->
-          <div class="pt-3 border-t border-cyan-900/30 space-y-2">
+          <div class="pt-3 border-t border-cyan-200 space-y-2">
             <div class="text-[11px] font-semibold text-slate-700">
               1-Click Wildcard Route (*.yourdomain.com):
             </div>
@@ -1380,16 +1514,19 @@ onUnmounted(() => {
                 type="text"
                 placeholder="e.g. yourdomain.com"
                 class="cyber-input text-xs font-mono max-w-xs"
+                @input="wildcardError = ''; wildcardSuccess = ''"
               />
               <button
                 @click="createWildcardRoute"
-                :disabled="wildcardLoading || (!cfApiToken && !cfApiHasToken) || !wildcardDomainInput"
-                class="cyber-btn text-xs flex items-center gap-1.5 text-emerald-700 border-emerald-600 bg-emerald-50/40 hover:bg-emerald-100/60 disabled:opacity-50"
+                :disabled="wildcardLoading || (!cfApiToken && !cfApiHasToken) || !wildcardDomainInput.trim()"
+                class="cyber-btn-secondary text-xs flex items-center gap-1.5 text-emerald-700 border-emerald-300 bg-white hover:bg-emerald-50 disabled:opacity-50"
               >
                 <CheckCircle2 class="h-3.5 w-3.5" :class="wildcardLoading ? 'animate-spin' : ''" />
                 <span>{{ wildcardLoading ? 'Creating…' : 'Create Wildcard DNS (*.domain)' }}</span>
               </button>
             </div>
+            <p v-if="wildcardError" role="alert" class="text-xs text-red-700">{{ wildcardError }}</p>
+            <p v-if="wildcardSuccess" role="status" class="text-xs text-emerald-700">{{ wildcardSuccess }}</p>
           </div>
         </div>
 
@@ -1415,10 +1552,10 @@ onUnmounted(() => {
             <div
               v-for="(conn, idx) in cfRemoteTunnel.connections"
               :key="idx"
-              class="flex items-center justify-between rounded bg-white/60 p-2 text-[11px]"
+              class="flex items-center justify-between rounded bg-white/80 p-2 text-[11px]"
             >
               <div class="flex items-center gap-2">
-                <span class="h-2 w-2 rounded-full bg-emerald-400"></span>
+                <span class="h-2 w-2 rounded-full bg-emerald-500"></span>
                 <span class="text-slate-700 font-bold">{{ conn.colo_name }}</span>
                 <span class="text-slate-500 font-mono">({{ conn.origin_ip }})</span>
               </div>
@@ -1428,11 +1565,11 @@ onUnmounted(() => {
         </div>
 
         <!-- Zero Trust Access Applications Card -->
-        <div class="rounded-xl border border-indigo-900/40 bg-indigo-50/20 p-4 space-y-3">
+        <div class="rounded-xl border border-indigo-200 bg-indigo-50/30 p-4 space-y-3">
           <div class="flex items-center justify-between">
             <div class="flex items-center gap-2">
               <ShieldCheck class="h-4 w-4 text-indigo-600" />
-              <h3 class="text-xs font-bold uppercase tracking-wider text-indigo-700">
+              <h3 class="text-xs font-bold uppercase tracking-wider text-indigo-800">
                 Cloudflare Zero Trust Access (Optional Protection Wall)
               </h3>
             </div>
@@ -1449,13 +1586,22 @@ onUnmounted(() => {
             Zero Trust Access intercepts requests at Cloudflare edge with an authentication wall (Email PIN / SSO) before allowing traffic to your containers. It is entirely <strong class="text-slate-700">optional per route</strong> and disabled by default.
           </p>
 
+          <div v-if="accessAppsError" role="alert" class="rounded-lg border border-red-200 bg-red-50 p-2.5 text-xs text-red-800 flex items-center justify-between gap-2">
+            <span>{{ accessAppsError }}</span>
+            <button type="button" class="cyber-btn-secondary text-[11px]" @click="fetchAccessApps">Retry</button>
+          </div>
+
           <!-- Active Zero Trust Applications List -->
-          <div v-if="accessApps.length" class="space-y-2 pt-1">
+          <div v-if="loadingAccessApps && !accessApps.length" role="status" class="flex items-center gap-2 py-2 text-xs text-slate-600">
+            <RefreshCw class="h-3.5 w-3.5 animate-spin text-indigo-600" />
+            <span>Loading Zero Trust Access applications…</span>
+          </div>
+          <div v-else-if="accessApps.length" class="space-y-2 pt-1">
             <div class="text-[10px] uppercase font-bold text-slate-600">Protected Hostnames:</div>
             <div
               v-for="app in accessApps"
               :key="app.id"
-              class="flex flex-col sm:flex-row sm:items-center justify-between gap-2 rounded-lg border border-slate-200 bg-white/60 p-2.5 text-xs font-mono"
+              class="flex flex-col sm:flex-row sm:items-center justify-between gap-2 rounded-lg border border-slate-200 bg-white p-2.5 text-xs font-mono"
             >
               <div class="flex items-center gap-2">
                 <ShieldCheck class="h-4 w-4 text-emerald-600 shrink-0" />
@@ -1465,25 +1611,41 @@ onUnmounted(() => {
                 </div>
               </div>
               <div class="flex items-center gap-2">
-                <span class="rounded bg-indigo-500/10 border border-indigo-500/30 text-indigo-700 px-2 py-0.5 text-[10px]">
+                <span class="rounded bg-indigo-500/10 border border-indigo-200 text-indigo-700 px-2 py-0.5 text-[10px]">
                   ACTIVE
                 </span>
+                <template v-if="confirmDeleteAccessId === app.id">
+                  <button
+                    @click="confirmDeleteAccessId = null"
+                    class="cyber-btn-secondary !py-1 !px-2 text-[11px] font-sans"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    @click="deleteAccessApp(app.id, app.domain)"
+                    class="cyber-btn-danger !py-1 !px-2 text-[11px] font-sans"
+                  >
+                    Confirm Remove
+                  </button>
+                </template>
                 <button
+                  v-else
                   @click="deleteAccessApp(app.id, app.domain)"
                   class="cyber-btn-danger !py-1 !px-2 text-xs"
                   title="Remove Zero Trust protection"
+                  aria-label="Remove Zero Trust protection"
                 >
                   <Trash2 class="h-3.5 w-3.5" />
                 </button>
               </div>
             </div>
           </div>
-          <div v-else-if="!loadingAccessApps" class="text-[11px] text-slate-500 italic py-1">
+          <div v-else-if="!loadingAccessApps && (cfApiToken || cfApiHasToken)" class="rounded-lg border border-dashed border-slate-200 bg-white/70 p-3 text-[11px] text-slate-600">
             No routes currently protected by Zero Trust Access. Enable protection on individual container routes or add one below.
           </div>
 
           <!-- Add / Protect New Hostname Form -->
-          <div class="pt-3 border-t border-indigo-900/30 space-y-3">
+          <div class="pt-3 border-t border-indigo-200 space-y-3">
             <div class="text-[11px] font-semibold text-slate-700 flex items-center justify-between">
               <span>Protect Route with Zero Trust Wall:</span>
               <span class="text-[10px] text-indigo-600 font-mono">Edge Authentication Policy</span>
@@ -1497,12 +1659,13 @@ onUnmounted(() => {
                   type="text"
                   placeholder="app.yourdomain.com"
                   class="cyber-input text-xs font-mono w-full"
+                  @input="accessAppError = ''"
                 />
               </div>
 
               <div>
                 <label class="mb-1 block text-[10px] font-semibold uppercase tracking-wider text-slate-600">Authentication Method</label>
-                <select v-model="newAccessAppAuthType" class="cyber-input text-xs w-full">
+                <select v-model="newAccessAppAuthType" class="cyber-input text-xs w-full" @change="accessAppError = ''">
                   <option value="email">Email OTP PIN (Specific Users)</option>
                   <option value="domain">Corporate / Domain Whitelist</option>
                   <option value="everyone">Any Authenticated User / Everyone</option>
@@ -1541,16 +1704,24 @@ onUnmounted(() => {
                   '73.120.45.6/32, 10.0.0.0/8'
                 "
                 class="cyber-input text-xs font-mono w-full"
+                @input="accessAppError = ''"
               />
             </div>
-            <div v-else class="text-[11px] text-indigo-700/80 bg-indigo-50/30 border border-indigo-900/40 rounded p-2">
+            <div v-else class="text-[11px] text-indigo-800 bg-indigo-50 border border-indigo-200 rounded-lg p-2.5">
               All users who successfully log in using any Identity Provider (IdP) configured in your Cloudflare Zero Trust dashboard will be granted access.
+            </div>
+
+            <div v-if="accessAppError" role="alert" class="rounded-lg border border-red-200 bg-red-50 p-2.5 text-xs text-red-800">
+              {{ accessAppError }}
+            </div>
+            <div v-if="accessAppSuccess" role="status" class="rounded-lg border border-emerald-200 bg-emerald-50 p-2.5 text-xs text-emerald-800">
+              {{ accessAppSuccess }}
             </div>
 
             <button
               @click="createAccessApp"
-              :disabled="creatingAccessApp || !newAccessAppHost || (!cfApiToken && !cfApiHasToken)"
-              class="cyber-btn text-xs flex items-center gap-1.5 text-indigo-700 border-indigo-600 bg-indigo-50/40 hover:bg-indigo-100/60 disabled:opacity-50"
+              :disabled="creatingAccessApp || !newAccessAppHost.trim() || (!cfApiToken && !cfApiHasToken)"
+              class="cyber-btn text-xs flex items-center gap-1.5"
             >
               <ShieldCheck class="h-3.5 w-3.5" :class="creatingAccessApp ? 'animate-spin' : ''" />
               <span>{{ creatingAccessApp ? 'Applying Zero Trust…' : 'Apply Zero Trust Wall' }}</span>
@@ -1564,8 +1735,11 @@ onUnmounted(() => {
     <!-- TAB 5: CONFIG BACKUPS                                    -->
     <!-- ======================================================== -->
     <div v-if="activeTab === 'backups'" class="space-y-4">
-      <p v-if="connectorPresent" class="text-sm text-amber-700">These are local YAML snapshots. They do not represent this Cloudflare-managed tunnel’s configuration.</p>
-      <div class="flex items-center justify-between border-b border-slate-200 pb-3">
+      <div v-if="connectorPresent" class="rounded-xl border border-amber-200 bg-amber-50 p-3 text-xs text-amber-900 flex items-center gap-2">
+        <AlertCircle class="h-4 w-4 text-amber-700 shrink-0" />
+        <span>These are local YAML snapshots. They do not represent this Cloudflare-managed tunnel’s configuration.</span>
+      </div>
+      <div class="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 pb-3">
         <div>
           <h2 class="text-base font-bold text-slate-900 flex items-center gap-2">
             <Archive class="h-4 w-4 text-cyan-600" />
@@ -1588,7 +1762,7 @@ onUnmounted(() => {
           <button
             @click="createManualBackup"
             :disabled="backupsLoading"
-            class="cyber-btn text-xs flex items-center gap-1.5 text-cyan-700 border-cyan-700 bg-cyan-50/40 hover:bg-cyan-100/50"
+            class="cyber-btn text-xs flex items-center gap-1.5"
           >
             <Plus class="h-3 w-3" />
             <span>Create Snapshot</span>
@@ -1596,15 +1770,25 @@ onUnmounted(() => {
         </div>
       </div>
 
-      <div v-if="backups.length === 0 && !backupsLoading" class="cyber-card p-8 text-center text-xs text-slate-500">
+      <div v-if="backupsError" role="alert" class="rounded-xl border border-red-200 bg-red-50 p-3 text-xs text-red-800 flex items-center justify-between gap-2">
+        <span>{{ backupsError }}</span>
+        <button type="button" class="cyber-btn-secondary text-[11px]" @click="loadBackups">Retry</button>
+      </div>
+
+      <div v-else-if="backupsLoading && backups.length === 0" role="status" class="cyber-card p-6 flex items-center justify-center gap-2 text-xs text-slate-600">
+        <RefreshCw class="h-3.5 w-3.5 animate-spin text-cyan-600" />
+        <span>Loading configuration snapshots…</span>
+      </div>
+
+      <div v-else-if="backups.length === 0" class="cyber-card p-8 text-center text-xs text-slate-500">
         No configuration backups recorded yet.
       </div>
 
-      <div class="space-y-2">
+      <div v-else class="space-y-2">
         <div
           v-for="b in backups"
           :key="b.id"
-          class="cyber-card p-3 flex items-center justify-between text-xs font-mono"
+          class="cyber-card p-3 flex flex-wrap items-center justify-between gap-2 text-xs font-mono"
         >
           <div class="flex items-center gap-3">
             <Archive class="h-4 w-4 text-slate-500" />
@@ -1615,8 +1799,26 @@ onUnmounted(() => {
           </div>
 
           <div class="flex items-center gap-2">
+            <template v-if="confirmRestoreBackupId === b.id">
+              <button
+                @click="confirmRestoreBackupId = null"
+                :disabled="saving"
+                class="cyber-btn-secondary text-xs font-sans"
+              >
+                Cancel
+              </button>
+              <button
+                @click="restoreBackup(b)"
+                :disabled="saving || connectorPresent"
+                class="cyber-btn text-xs font-sans bg-amber-600 hover:bg-amber-700"
+              >
+                {{ saving ? 'Restoring…' : 'Confirm Overwrite' }}
+              </button>
+            </template>
             <button
+              v-else
               @click="restoreBackup(b)"
+              :disabled="saving || connectorPresent"
               class="cyber-btn-sm text-xs text-cyan-700 hover:border-cyan-500"
             >
               Restore Snapshot

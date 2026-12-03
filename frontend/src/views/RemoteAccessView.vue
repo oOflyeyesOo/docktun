@@ -72,6 +72,7 @@ interface OverviewData {
 
 const overview = ref<OverviewData | null>(null)
 const loadingOverview = ref(false)
+const overviewError = ref('')
 
 // Tailscale State
 interface TailscalePeer {
@@ -100,6 +101,7 @@ interface TailscaleStatus {
 
 const tailscale = ref<TailscaleStatus | null>(null)
 const loadingTailscale = ref(false)
+const tailscaleLoadError = ref('')
 const tailscaleAuthKey = ref('')
 const tailscaleHostname = ref('docktun')
 const tailscaleConnecting = ref(false)
@@ -136,7 +138,9 @@ interface WireguardStatus {
 
 const wireguard = ref<WireguardStatus | null>(null)
 const loadingWireguard = ref(false)
+const wireguardLoadError = ref('')
 const wireguardActionLoading = ref(false)
+const wireguardMsg = ref<{ type: 'success' | 'error'; text: string } | null>(null)
 const selectedWgPeer = ref<WireguardPeer | null>(null)
 const showQrModal = ref(false)
 const showConfigModal = ref(false)
@@ -144,6 +148,9 @@ const showAddPeerModal = ref(false)
 const newPeerName = ref('')
 const newPeerAllowedIPs = ref<'containers' | 'all'>('containers')
 const addingPeer = ref(false)
+const addPeerError = ref('')
+const confirmDeletePeer = ref<string | null>(null)
+const deletingPeer = ref<string | null>(null)
 const copied = ref<Record<string, boolean>>({})
 
 // Container Exposures State
@@ -169,6 +176,7 @@ interface ContainerExposure {
 
 const containerExposures = ref<ContainerExposure[]>([])
 const loadingContainers = ref(false)
+const containersError = ref('')
 
 const tailscaleContainers = computed(() => {
   return containerExposures.value.filter(
@@ -185,10 +193,11 @@ const wireguardContainers = computed(() => {
 // Load Overview
 async function fetchOverview() {
   loadingOverview.value = true
+  overviewError.value = ''
   try {
     overview.value = await apiFetch<OverviewData>('/api/remote-access/overview')
   } catch (err: any) {
-    console.error('Failed to load remote access overview:', err)
+    overviewError.value = err.message || 'Failed to load remote access overview'
   } finally {
     loadingOverview.value = false
   }
@@ -197,10 +206,11 @@ async function fetchOverview() {
 // Load Container Exposures
 async function fetchContainerExposures() {
   loadingContainers.value = true
+  containersError.value = ''
   try {
     containerExposures.value = await apiFetch<ContainerExposure[]>('/api/remote-access/containers')
   } catch (err: any) {
-    console.error('Failed to load container exposures:', err)
+    containersError.value = err.message || 'Failed to load exposed containers'
   } finally {
     loadingContainers.value = false
   }
@@ -209,13 +219,14 @@ async function fetchContainerExposures() {
 // Load Tailscale Details
 async function fetchTailscale() {
   loadingTailscale.value = true
+  tailscaleLoadError.value = ''
   try {
     tailscale.value = await apiFetch<TailscaleStatus>('/api/remote-access/tailscale/status')
     if (tailscale.value?.hostname) {
       tailscaleHostname.value = tailscale.value.hostname
     }
   } catch (err: any) {
-    console.error('Failed to load Tailscale status:', err)
+    tailscaleLoadError.value = err.message || 'Failed to load Tailscale status'
   } finally {
     loadingTailscale.value = false
   }
@@ -225,14 +236,15 @@ async function connectTailscale() {
   tailscaleConnecting.value = true
   tailscaleMsg.value = null
   try {
+    const hostname = tailscaleHostname.value.trim() || 'docktun'
     await apiFetch('/api/remote-access/tailscale/up', {
       method: 'POST',
       body: JSON.stringify({
-        auth_key: tailscaleAuthKey.value,
-        hostname: tailscaleHostname.value,
+        auth_key: tailscaleAuthKey.value.trim(),
+        hostname,
       }),
     })
-    tailscaleMsg.value = { type: 'success', text: 'Tailscale connected successfully!' }
+    tailscaleMsg.value = { type: 'success', text: 'Tailscale connection requested successfully.' }
     tailscaleAuthKey.value = ''
     await fetchTailscale()
     await fetchOverview()
@@ -271,6 +283,10 @@ async function controlTailscale(action: string) {
       method: 'POST',
       body: JSON.stringify({ action }),
     })
+    tailscaleMsg.value = {
+      type: 'success',
+      text: action === 'start' ? 'Tailscale companion started.' : action === 'stop' ? 'Tailscale companion stopped.' : 'Tailscale companion restarted.',
+    }
     await fetchTailscale()
     await fetchOverview()
   } catch (err: any) {
@@ -283,10 +299,11 @@ async function controlTailscale(action: string) {
 // Load WireGuard Details
 async function fetchWireguard() {
   loadingWireguard.value = true
+  wireguardLoadError.value = ''
   try {
     wireguard.value = await apiFetch<WireguardStatus>('/api/remote-access/wireguard/status')
   } catch (err: any) {
-    console.error('Failed to load WireGuard status:', err)
+    wireguardLoadError.value = err.message || 'Failed to load WireGuard status'
   } finally {
     loadingWireguard.value = false
   }
@@ -294,55 +311,86 @@ async function fetchWireguard() {
 
 async function controlWireguard(action: string) {
   wireguardActionLoading.value = true
+  wireguardMsg.value = null
   try {
     await apiFetch('/api/remote-access/wireguard/control', {
       method: 'POST',
       body: JSON.stringify({ action }),
     })
+    wireguardMsg.value = {
+      type: 'success',
+      text: action === 'start' ? 'WireGuard VPN enabled.' : action === 'stop' ? 'WireGuard VPN stopped.' : 'WireGuard VPN restarted.',
+    }
     await fetchWireguard()
     await fetchOverview()
   } catch (err: any) {
-    alert(err.message || `Failed to ${action} WireGuard`)
+    wireguardMsg.value = { type: 'error', text: err.message || `Failed to ${action} WireGuard` }
   } finally {
     wireguardActionLoading.value = false
   }
 }
 
+function openAddPeerModal() {
+  addPeerError.value = ''
+  newPeerName.value = ''
+  newPeerAllowedIPs.value = 'containers'
+  showAddPeerModal.value = true
+}
+
 async function handleAddWireguardPeer() {
-  if (!newPeerName.value) return
+  const peerName = newPeerName.value.trim()
+  addPeerError.value = ''
+  if (!peerName) {
+    addPeerError.value = 'Enter a peer name (e.g. iPhone, Work-Laptop).'
+    return
+  }
+  if (!/^[a-zA-Z0-9_-]+$/.test(peerName)) {
+    addPeerError.value = 'Peer name may only contain letters, numbers, hyphens, and underscores (no spaces).'
+    return
+  }
   addingPeer.value = true
   try {
     const newPeer = await apiFetch<WireguardPeer>('/api/remote-access/wireguard/peer', {
       method: 'POST',
       body: JSON.stringify({
-        name: newPeerName.value,
+        name: peerName,
         allowed_ips_mode: newPeerAllowedIPs.value === 'all' ? 'all' : 'containers',
       }),
     })
     showAddPeerModal.value = false
     newPeerName.value = ''
+    wireguardMsg.value = { type: 'success', text: `Client peer "${peerName}" created.` }
     await fetchWireguard()
     await fetchOverview()
     if (newPeer) {
       openPeerQr(newPeer)
     }
   } catch (err: any) {
-    alert(err.message || 'Failed to generate WireGuard peer')
+    addPeerError.value = err.message || 'Failed to generate WireGuard peer'
   } finally {
     addingPeer.value = false
   }
 }
 
 async function deleteWireguardPeer(name: string) {
-  if (!confirm(`Are you sure you want to delete peer ${name}?`)) return
+  wireguardMsg.value = null
+  if (confirmDeletePeer.value !== name) {
+    confirmDeletePeer.value = name
+    return
+  }
+  confirmDeletePeer.value = null
+  deletingPeer.value = name
   try {
     await apiFetch(`/api/remote-access/wireguard/peer/${encodeURIComponent(name)}`, {
       method: 'DELETE',
     })
+    wireguardMsg.value = { type: 'success', text: `Deleted WireGuard peer "${name}".` }
     await fetchWireguard()
     await fetchOverview()
   } catch (err: any) {
-    alert(err.message || 'Failed to delete WireGuard peer')
+    wireguardMsg.value = { type: 'error', text: err.message || 'Failed to delete WireGuard peer' }
+  } finally {
+    deletingPeer.value = null
   }
 }
 
@@ -354,6 +402,13 @@ function openPeerQr(peer: WireguardPeer) {
 function openPeerConfig(peer: WireguardPeer) {
   selectedWgPeer.value = peer
   showConfigModal.value = true
+}
+
+function closeModals() {
+  showAddPeerModal.value = false
+  showQrModal.value = false
+  showConfigModal.value = false
+  selectedWgPeer.value = null
 }
 
 function downloadPeerConfig(peer: WireguardPeer) {
@@ -370,7 +425,13 @@ function downloadPeerConfig(peer: WireguardPeer) {
 }
 
 // Copy to Clipboard Helper
-const accessClipboard = useClipboardFeedback<string>(key => { copied.value = key === null ? {} : { [key]: true } })
+const accessClipboard = useClipboardFeedback<string>(
+  key => { copied.value = key === null ? {} : { [key]: true } },
+  err => {
+    if (activeTab.value === 'tailscale') tailscaleMsg.value = { type: 'error', text: err }
+    else if (activeTab.value === 'wireguard') wireguardMsg.value = { type: 'error', text: err }
+  }
+)
 function copyText(key: string, text: string) {
   return accessClipboard.copy(key, text)
 }
@@ -378,6 +439,12 @@ function copyText(key: string, text: string) {
 // All app exposure editing lives in the container inspector.
 function openContainerAccess(container: ContainerExposure | null, _mode: string, _provider: string) {
   router.push({ path: '/containers', query: container ? { name: container.name, tab: 'access' } : {} })
+}
+
+function tailscaleCardBadge(data: OverviewData | null) {
+  if (!data) return overviewError.value ? 'UNAVAILABLE' : 'LOADING'
+  if (data.tailscale.running) return 'RUNNING'
+  return data.tailscale.installed ? 'STOPPED' : 'NOT INSTALLED'
 }
 
 
@@ -447,33 +514,42 @@ function switchTab(tab: 'cloudflare' | 'tailscale' | 'wireguard') {
       </div>
     </div>
 
+    <div v-if="overviewError" role="alert" class="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-red-200 bg-red-50 p-3 text-xs text-red-800">
+      <div class="flex items-center gap-2">
+        <AlertCircle class="h-4 w-4 shrink-0 text-red-600" />
+        <span>{{ overviewError }}</span>
+      </div>
+      <button type="button" class="cyber-btn-secondary text-[11px]" @click="fetchOverview">Retry</button>
+    </div>
+
     <!-- Overview Status Cards (3 Pillars: Cloudflare, Tailscale, WireGuard - Interactive Primary Tabs) -->
     <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
       <!-- 1. Cloudflare Tunnel Card -->
       <button
         @click="switchTab('cloudflare')"
+        :aria-pressed="activeTab === 'cloudflare'"
         class="cyber-card p-4 text-left transition relative flex flex-col justify-between"
-        :class="activeTab === 'cloudflare' ? 'ring-2 ring-orange-500/50 border-orange-500/70 bg-white/90 shadow-md' : 'bg-slate-50/70 hover:border-slate-300'"
+        :class="activeTab === 'cloudflare' ? 'ring-2 ring-orange-500/50 border-orange-500/70 bg-white shadow-md' : 'bg-slate-50/70 hover:border-slate-300'"
       >
-        <div class="flex items-start justify-between w-full mb-3">
-          <div class="flex items-center gap-2">
-            <div class="p-1.5 rounded-lg bg-orange-500/10 border border-orange-500/30 text-orange-600">
+        <div class="flex items-start justify-between gap-2 w-full mb-3">
+          <div class="flex items-center gap-2 min-w-0">
+            <div class="p-1.5 rounded-lg bg-orange-500/10 border border-orange-500/30 text-orange-600 shrink-0">
               <Globe class="h-4 w-4" />
             </div>
-            <span class="text-xs font-semibold text-slate-800">Cloudflare Tunnel (Argo Tunnel)</span>
+            <span class="text-xs font-semibold text-slate-800">Cloudflare Tunnel</span>
           </div>
           <span
             v-if="overview?.cloudflare?.running"
-            class="inline-flex items-center gap-1 text-[10px] font-semibold px-2 py-0.5 rounded-full bg-emerald-500/10 text-emerald-600 border border-emerald-500/30"
+            class="inline-flex items-center gap-1 text-[10px] font-semibold px-2 py-0.5 rounded-full bg-emerald-500/10 text-emerald-700 border border-emerald-500/30 shrink-0"
           >
-            <span class="h-1.5 w-1.5 rounded-full bg-emerald-400 animate-pulse"></span>
-            CONNECTOR RUNNING
+            <span class="h-1.5 w-1.5 rounded-full bg-emerald-500 animate-pulse"></span>
+            RUNNING
           </span>
           <span
             v-else
-            class="inline-flex items-center gap-1 text-[10px] font-semibold px-2 py-0.5 rounded-full bg-slate-100 text-slate-600 border border-slate-300"
+            class="inline-flex items-center gap-1 text-[10px] font-semibold px-2 py-0.5 rounded-full bg-slate-100 text-slate-600 border border-slate-300 shrink-0 uppercase"
           >
-            {{ cloudflareCardStatus(overview?.cloudflare) }}
+            {{ !overview && overviewError ? 'Unavailable' : cloudflareCardStatus(overview?.cloudflare) }}
           </span>
         </div>
         <div>
@@ -492,55 +568,76 @@ function switchTab(tab: 'cloudflare' | 'tailscale' | 'wireguard') {
       <!-- 2. Tailscale Card -->
       <button
         @click="switchTab('tailscale')"
+        :aria-pressed="activeTab === 'tailscale'"
         class="cyber-card p-4 text-left transition relative flex flex-col justify-between"
-        :class="activeTab === 'tailscale' ? 'ring-2 ring-purple-500/50 border-purple-500/70 bg-white/90 shadow-md' : 'bg-slate-50/70 hover:border-slate-300'"
+        :class="activeTab === 'tailscale' ? 'ring-2 ring-purple-500/50 border-purple-500/70 bg-white shadow-md' : 'bg-slate-50/70 hover:border-slate-300'"
       >
-        <div class="flex items-start justify-between w-full mb-3">
-          <div class="flex items-center gap-2">
-            <div class="p-1.5 rounded-lg bg-purple-500/10 border border-purple-500/30 text-purple-600">
+        <div class="flex items-start justify-between gap-2 w-full mb-3">
+          <div class="flex items-center gap-2 min-w-0">
+            <div class="p-1.5 rounded-lg bg-purple-500/10 border border-purple-500/30 text-purple-600 shrink-0">
               <Radio class="h-4 w-4" />
             </div>
             <span class="text-xs font-semibold text-slate-800">Tailscale Mesh</span>
           </div>
-          <span class="text-xs text-purple-700">{{ !overview ? 'Loading' : overview.tailscale.running ? 'Running' : overview.tailscale.installed ? 'Stopped' : 'Not installed' }}</span>
+          <span
+            v-if="overview?.tailscale?.running"
+            class="inline-flex items-center gap-1 text-[10px] font-semibold px-2 py-0.5 rounded-full bg-emerald-500/10 text-emerald-700 border border-emerald-500/30 shrink-0"
+          >
+            <span class="h-1.5 w-1.5 rounded-full bg-emerald-500 animate-pulse"></span>
+            RUNNING
+          </span>
+          <span
+            v-else
+            class="inline-flex items-center gap-1 text-[10px] font-semibold px-2 py-0.5 rounded-full bg-slate-100 text-slate-600 border border-slate-300 shrink-0"
+          >
+            {{ tailscaleCardBadge(overview) }}
+          </span>
         </div>
-        <p class="text-xs text-slate-600">Choose Tailscale in each app’s Access tab. Each app gets a separate device; the shared companion can stay stopped.</p>
+        <div>
+          <div class="text-xl font-bold text-slate-900 font-mono">
+            {{ tailscaleContainers.length }} <span class="text-xs text-slate-600 font-normal">app devices</span>
+          </div>
+          <p class="text-[11px] text-slate-500 mt-0.5">
+            Each app gets its own device; shared companion can stay stopped.
+          </p>
+        </div>
         <div v-if="activeTab === 'tailscale'" class="mt-3 h-0.5 w-full bg-purple-500 rounded-full"></div>
       </button>
 
       <!-- 3. WireGuard Card -->
       <button
         @click="switchTab('wireguard')"
+        :aria-pressed="activeTab === 'wireguard'"
         class="cyber-card p-4 text-left transition relative flex flex-col justify-between"
-        :class="activeTab === 'wireguard' ? 'ring-2 ring-emerald-500/50 border-emerald-500/70 bg-white/90 shadow-md' : 'bg-slate-50/70 hover:border-slate-300'"
+        :class="activeTab === 'wireguard' ? 'ring-2 ring-emerald-500/50 border-emerald-500/70 bg-white shadow-md' : 'bg-slate-50/70 hover:border-slate-300'"
       >
-        <div class="flex items-start justify-between w-full mb-3">
-          <div class="flex items-center gap-2">
-            <div class="p-1.5 rounded-lg bg-emerald-500/10 border border-emerald-500/30 text-emerald-600">
+        <div class="flex items-start justify-between gap-2 w-full mb-3">
+          <div class="flex items-center gap-2 min-w-0">
+            <div class="p-1.5 rounded-lg bg-emerald-500/10 border border-emerald-500/30 text-emerald-600 shrink-0">
               <Shield class="h-4 w-4" />
             </div>
             <span class="text-xs font-semibold text-slate-800">WireGuard Peer VPN</span>
           </div>
           <span
             v-if="overview?.wireguard?.running"
-            class="inline-flex items-center gap-1 text-[10px] font-semibold px-2 py-0.5 rounded-full bg-emerald-500/10 text-emerald-600 border border-emerald-500/30"
+            class="inline-flex items-center gap-1 text-[10px] font-semibold px-2 py-0.5 rounded-full bg-emerald-500/10 text-emerald-700 border border-emerald-500/30 shrink-0"
           >
-            <span class="h-1.5 w-1.5 rounded-full bg-emerald-400 animate-pulse"></span>
+            <span class="h-1.5 w-1.5 rounded-full bg-emerald-500 animate-pulse"></span>
             ACTIVE
           </span>
           <span
             v-else
-            class="inline-flex items-center gap-1 text-[10px] font-semibold px-2 py-0.5 rounded-full bg-slate-100 text-slate-600 border border-slate-300"
+            class="inline-flex items-center gap-1 text-[10px] font-semibold px-2 py-0.5 rounded-full bg-slate-100 text-slate-600 border border-slate-300 shrink-0 uppercase"
           >
-            {{ overview?.wireguard?.installed ? 'STOPPED' : 'Not installed' }}
+            {{ !overview ? (overviewError ? 'Unavailable' : 'Loading') : overview.wireguard.installed ? 'STOPPED' : 'Not installed' }}
           </span>
         </div>
         <div>
-          <div class="text-base font-bold text-slate-900 font-mono">
-            Port {{ overview?.wireguard?.port || 51820 }}/UDP
+          <div class="text-xl font-bold text-slate-900 font-mono">
+            Port {{ overview?.wireguard?.port || 51820 }}<span class="text-xs text-slate-600 font-normal">/UDP</span>
           </div>
           <div class="text-[11px] text-slate-500 truncate mt-0.5">
-            {{ overview?.wireguard?.peers_count ?? 0 }} client peers configured
+            {{ overview?.wireguard?.peers_count ?? 0 }} client peers · {{ wireguardContainers.length }} routed apps
           </div>
         </div>
         <div v-if="activeTab === 'wireguard'" class="mt-3 h-0.5 w-full bg-emerald-500 rounded-full"></div>
@@ -548,9 +645,20 @@ function switchTab(tab: 'cloudflare' | 'tailscale' | 'wireguard') {
     </div>
 
     <!-- ========================================================================= -->
-    <!-- TAB 1: CLOUDFLARE TUNNEL (Full Integrated Config & Rules Engine) -->
+    <!-- OVERVIEW / PROVIDER SELECTOR                                              -->
     <!-- ========================================================================= -->
-    <section v-if="activeTab === 'overview'" class="cyber-panel p-5 space-y-2"><h2 class="font-semibold">Remote access is optional</h2><p class="text-sm text-slate-600">Configure a provider here when you need it. Choose which apps to expose in Containers → Access. All three methods are optional; you can use DockTun only for Docker management.</p></section>
+    <section v-if="activeTab === 'overview'" class="cyber-card space-y-3">
+      <h2 class="text-sm font-semibold text-slate-900">Remote access is optional</h2>
+      <p class="text-xs text-slate-600 leading-relaxed">
+        Select a provider card above to configure Cloudflare Tunnel (public HTTPS hostnames), Tailscale Mesh (private per-app zero-trust devices), or WireGuard VPN. Choose which apps to expose under <strong>Containers → Access</strong>. All three methods are optional; you can use DockTun solely for Docker management.
+      </p>
+      <div class="flex flex-wrap gap-2 pt-1">
+        <button type="button" class="cyber-btn-secondary text-xs" @click="switchTab('cloudflare')">Configure Cloudflare</button>
+        <button type="button" class="cyber-btn-secondary text-xs" @click="switchTab('tailscale')">Configure Tailscale</button>
+        <button type="button" class="cyber-btn-secondary text-xs" @click="switchTab('wireguard')">Configure WireGuard</button>
+      </div>
+    </section>
+
     <div v-if="activeTab === 'cloudflare'" class="space-y-6">
       <ConfigView :embedded="true" />
     </div>
@@ -560,10 +668,23 @@ function switchTab(tab: 'cloudflare' | 'tailscale' | 'wireguard') {
     <!-- ========================================================================= -->
     <div v-show="activeTab === 'tailscale'" class="space-y-6">
       <ProviderSetupGuide provider="tailscale" />
+
+      <div v-if="tailscaleLoadError" role="alert" class="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-red-200 bg-red-50 p-3 text-xs text-red-800">
+        <div class="flex items-center gap-2">
+          <AlertCircle class="h-4 w-4 shrink-0 text-red-600" />
+          <span>{{ tailscaleLoadError }}</span>
+        </div>
+        <button type="button" class="cyber-btn-secondary text-[11px]" @click="fetchTailscale">Retry</button>
+      </div>
+
       <details class="space-y-3">
-        <summary class="cursor-pointer text-xs text-slate-600">Advanced: legacy shared device and routing</summary>
+        <summary class="cursor-pointer text-xs font-medium text-slate-600 hover:text-slate-900">Advanced: legacy shared device and routing</summary>
       <!-- Tailscale Header Card -->
       <div class="cyber-card space-y-4">
+        <div v-if="loadingTailscale && !tailscale" role="status" class="flex items-center gap-2 text-xs text-slate-500">
+          <RefreshCw class="h-3.5 w-3.5 animate-spin text-purple-600" />
+          <span>Loading Tailscale companion status…</span>
+        </div>
         <div class="flex flex-col md:flex-row md:items-center justify-between gap-4">
           <div class="flex items-center gap-3">
             <div class="rounded-xl border border-purple-500/30 bg-purple-50/40 p-3 text-purple-600">
@@ -574,13 +695,13 @@ function switchTab(tab: 'cloudflare' | 'tailscale' | 'wireguard') {
                 Tailscale Mesh Network
                 <span
                   v-if="tailscale?.backend_state === 'Running'"
-                  class="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-emerald-500/10 text-emerald-600 border border-emerald-500/30"
+                  class="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-emerald-500/10 text-emerald-700 border border-emerald-500/30"
                 >
                   ONLINE
                 </span>
                 <span
                   v-else-if="tailscale?.backend_state === 'NeedsLogin'"
-                  class="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-amber-500/10 text-amber-600 border border-amber-500/30 animate-pulse"
+                  class="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-amber-500/10 text-amber-700 border border-amber-500/30 animate-pulse"
                 >
                   AUTH REQUIRED
                 </span>
@@ -588,7 +709,7 @@ function switchTab(tab: 'cloudflare' | 'tailscale' | 'wireguard') {
                   v-else
                   class="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-slate-100 text-slate-600 border border-slate-300"
                 >
-                  {{ tailscale?.installed ? 'STOPPED' : 'Not installed' }}
+                  {{ tailscaleLoadError ? 'UNAVAILABLE' : tailscale?.installed ? 'STOPPED' : 'Not installed' }}
                 </span>
               </h2>
               <p class="text-xs text-slate-600">
@@ -605,7 +726,7 @@ function switchTab(tab: 'cloudflare' | 'tailscale' | 'wireguard') {
               class="cyber-btn flex items-center gap-1.5 text-xs bg-emerald-600 hover:bg-emerald-500"
             >
               <Play class="h-3.5 w-3.5" />
-              <span>Start Tailscale</span>
+              <span>{{ tailscaleActionLoading ? 'Starting…' : 'Start Tailscale' }}</span>
             </button>
             <button
               v-else
@@ -614,7 +735,7 @@ function switchTab(tab: 'cloudflare' | 'tailscale' | 'wireguard') {
               class="cyber-btn-secondary flex items-center gap-1.5 text-xs text-rose-700 hover:border-rose-500/50"
             >
               <Square class="h-3.5 w-3.5" />
-              <span>Stop Container</span>
+              <span>{{ tailscaleActionLoading ? 'Stopping…' : 'Stop Container' }}</span>
             </button>
             <button
               v-if="tailscale?.running"
@@ -623,7 +744,7 @@ function switchTab(tab: 'cloudflare' | 'tailscale' | 'wireguard') {
               class="cyber-btn-secondary flex items-center gap-1.5 text-xs text-slate-700"
               title="Restart container"
             >
-              <RotateCcw class="h-3.5 w-3.5" />
+              <RotateCcw class="h-3.5 w-3.5" :class="tailscaleActionLoading ? 'animate-spin' : ''" />
             </button>
           </div>
         </div>
@@ -631,24 +752,28 @@ function switchTab(tab: 'cloudflare' | 'tailscale' | 'wireguard') {
         <!-- Feedback Alert -->
         <div
           v-if="tailscaleMsg"
-          class="p-3 rounded-lg text-xs font-mono flex items-center gap-2"
-          :class="tailscaleMsg.type === 'success' ? 'bg-emerald-50/60 border border-emerald-500/40 text-emerald-700' : 'bg-rose-50/60 border border-rose-500/40 text-rose-700'"
+          role="status"
+          class="p-3 rounded-lg text-xs font-mono flex items-center justify-between gap-2"
+          :class="tailscaleMsg.type === 'success' ? 'bg-emerald-50/80 border border-emerald-200 text-emerald-800' : 'bg-rose-50/80 border border-rose-200 text-rose-800'"
         >
-          <CheckCircle2 v-if="tailscaleMsg.type === 'success'" class="h-4 w-4 shrink-0" />
-          <AlertCircle v-else class="h-4 w-4 shrink-0" />
-          <span>{{ tailscaleMsg.text }}</span>
+          <div class="flex items-center gap-2">
+            <CheckCircle2 v-if="tailscaleMsg.type === 'success'" class="h-4 w-4 shrink-0" />
+            <AlertCircle v-else class="h-4 w-4 shrink-0" />
+            <span>{{ tailscaleMsg.text }}</span>
+          </div>
+          <button type="button" class="opacity-70 hover:opacity-100 px-1" aria-label="Dismiss message" @click="tailscaleMsg = null">&times;</button>
         </div>
 
-        <p v-if="tailscale?.last_error" class="p-3 rounded-lg text-xs text-amber-700 bg-amber-50">
+        <p v-if="tailscale?.last_error" class="p-3 rounded-lg border border-amber-200 text-xs text-amber-800 bg-amber-50">
           {{ tailscale.last_error }}
         </p>
 
         <!-- Needs Login Auth URL Banner -->
         <div
           v-if="tailscale?.backend_state === 'NeedsLogin' && tailscale.auth_url"
-          class="p-4 rounded-xl border border-amber-500/40 bg-amber-50/40 space-y-3"
+          class="p-4 rounded-xl border border-amber-300 bg-amber-50/60 space-y-3"
         >
-          <div class="flex items-center gap-2 text-amber-700 font-semibold text-xs">
+          <div class="flex items-center gap-2 text-amber-800 font-semibold text-xs">
             <KeyRound class="h-4 w-4 text-amber-600" /> Complete Node Authentication
           </div>
           <p class="text-xs text-slate-700">
@@ -685,6 +810,7 @@ function switchTab(tab: 'cloudflare' | 'tailscale' | 'wireguard') {
                 v-if="tailscale.tailscale_ips?.[0]"
                 @click="copyText('ts_ip', tailscale.tailscale_ips[0])"
                 class="text-slate-500 hover:text-purple-700 transition"
+                aria-label="Copy Tailscale IP"
               >
                 <Check v-if="copied['ts_ip']" class="h-3.5 w-3.5 text-emerald-600" />
                 <Copy v-else class="h-3.5 w-3.5" />
@@ -707,11 +833,14 @@ function switchTab(tab: 'cloudflare' | 'tailscale' | 'wireguard') {
 
         <!-- Subnet Routing & Exit Node Toggles -->
         <div v-if="tailscale?.running" class="border-t border-slate-200/80 pt-4 space-y-3">
-          <h3 class="text-xs font-semibold text-slate-800 flex items-center gap-2">
-            <Network class="h-4 w-4 text-purple-600" /> Subnet Routing & Exit Node Features
-          </h3>
+          <div class="flex items-center justify-between">
+            <h3 class="text-xs font-semibold text-slate-800 flex items-center gap-2">
+              <Network class="h-4 w-4 text-purple-600" /> Subnet Routing & Exit Node Features
+            </h3>
+            <span v-if="tsSavingOptions" class="text-[11px] text-purple-700 font-medium">Saving…</span>
+          </div>
           <div class="grid grid-cols-1 md:grid-cols-2 gap-3">
-            <div class="p-3.5 rounded-xl border border-slate-200 bg-slate-50/60 flex items-center justify-between">
+            <label class="p-3.5 rounded-xl border border-slate-200 bg-slate-50/60 flex items-center justify-between gap-3 cursor-pointer">
               <div>
                 <div class="text-xs font-medium text-slate-800">Advertise Docker Container Subnets</div>
                 <div class="text-[11px] text-slate-600">Routes 172.18.0.0/16 and 172.17.0.0/16 directly to your tailnet</div>
@@ -719,12 +848,13 @@ function switchTab(tab: 'cloudflare' | 'tailscale' | 'wireguard') {
               <input
                 type="checkbox"
                 v-model="tsAdvertiseRoutes"
+                :disabled="tsSavingOptions"
                 @change="saveTailscaleOptions"
                 class="h-4 w-4 rounded border-slate-300 bg-white text-purple-600 focus:ring-purple-500"
               />
-            </div>
+            </label>
 
-            <div class="p-3.5 rounded-xl border border-slate-200 bg-slate-50/60 flex items-center justify-between">
+            <label class="p-3.5 rounded-xl border border-slate-200 bg-slate-50/60 flex items-center justify-between gap-3 cursor-pointer">
               <div>
                 <div class="text-xs font-medium text-slate-800">Advertise as Exit Node</div>
                 <div class="text-[11px] text-slate-600">Allows tailnet devices to route all internet traffic through DockTun</div>
@@ -732,10 +862,11 @@ function switchTab(tab: 'cloudflare' | 'tailscale' | 'wireguard') {
               <input
                 type="checkbox"
                 v-model="tsAdvertiseExitNode"
+                :disabled="tsSavingOptions"
                 @change="saveTailscaleOptions"
                 class="h-4 w-4 rounded border-slate-300 bg-white text-purple-600 focus:ring-purple-500"
               />
-            </div>
+            </label>
           </div>
         </div>
 
@@ -750,7 +881,7 @@ function switchTab(tab: 'cloudflare' | 'tailscale' | 'wireguard') {
               <input
                 v-model="tailscaleAuthKey"
                 type="password"
-                placeholder="tskey-auth-k..."
+                placeholder="tskey-auth-k... (optional for interactive login)"
                 class="cyber-input text-xs font-mono"
               />
             </div>
@@ -779,7 +910,7 @@ function switchTab(tab: 'cloudflare' | 'tailscale' | 'wireguard') {
       </details>
       <!-- Container Exposures for Tailscale -->
       <div class="cyber-card space-y-3">
-        <div class="flex items-center justify-between">
+        <div class="flex flex-wrap items-center justify-between gap-2">
           <div class="flex items-center gap-2">
             <Box class="h-4 w-4 text-purple-600" />
             <h3 class="text-xs font-semibold text-slate-800">Exposed Containers on Tailscale</h3>
@@ -796,8 +927,18 @@ function switchTab(tab: 'cloudflare' | 'tailscale' | 'wireguard') {
           </button>
         </div>
 
-        <div v-if="tailscaleContainers.length === 0" class="py-8 text-center text-xs text-slate-500 border border-dashed border-slate-200 rounded-xl bg-slate-50/40 space-y-2">
-          <Box class="h-6 w-6 text-slate-600 mx-auto" />
+        <div v-if="containersError" role="alert" class="rounded-lg border border-red-200 bg-red-50 p-3 text-xs text-red-800 flex items-center justify-between gap-2">
+          <span>{{ containersError }}</span>
+          <button type="button" class="cyber-btn-secondary text-[11px]" @click="fetchContainerExposures">Retry</button>
+        </div>
+
+        <div v-else-if="loadingContainers && containerExposures.length === 0" role="status" class="py-6 flex items-center justify-center gap-2 text-xs text-slate-500">
+          <RefreshCw class="h-3.5 w-3.5 animate-spin text-purple-600" />
+          <span>Loading exposed containers…</span>
+        </div>
+
+        <div v-else-if="tailscaleContainers.length === 0" class="py-8 text-center text-xs text-slate-500 border border-dashed border-slate-200 rounded-xl bg-slate-50/40 space-y-2">
+          <Box class="h-6 w-6 text-slate-400 mx-auto" />
           <p>No containers currently routed directly through Tailscale mesh.</p>
           <button
             @click="openContainerAccess(null, 'private', 'tailscale')"
@@ -820,14 +961,14 @@ function switchTab(tab: 'cloudflare' | 'tailscale' | 'wireguard') {
               </tr>
             </thead>
             <tbody class="divide-y divide-slate-200/60">
-              <tr v-for="c in tailscaleContainers" :key="c.id" class="hover:bg-white/50 transition">
+              <tr v-for="c in tailscaleContainers" :key="c.id" class="hover:bg-slate-50/60 transition">
                 <td class="py-2.5 px-3 font-semibold text-slate-900">
                   {{ c.name }}
                   <span class="block text-[10px] text-slate-500 font-normal truncate max-w-xs">{{ c.image }}</span>
                 </td>
                 <td class="py-2.5 px-3">
-                  <span v-if="c.running" class="inline-flex items-center gap-1 text-[10px] font-semibold text-emerald-600">
-                    <span class="h-1.5 w-1.5 rounded-full bg-emerald-400"></span> Running
+                  <span v-if="c.running" class="inline-flex items-center gap-1 text-[10px] font-semibold text-emerald-700">
+                    <span class="h-1.5 w-1.5 rounded-full bg-emerald-500"></span> Running
                   </span>
                   <span v-else class="text-slate-500 text-[10px]">Stopped</span>
                 </td>
@@ -841,6 +982,7 @@ function switchTab(tab: 'cloudflare' | 'tailscale' | 'wireguard') {
                       v-if="c.tailscale_url"
                       @click="copyText('ts_url_' + c.name, c.tailscale_url)"
                       class="text-slate-500 hover:text-purple-700"
+                      aria-label="Copy Tailscale URL"
                     >
                       <Check v-if="copied['ts_url_' + c.name]" class="h-3.5 w-3.5 text-emerald-600" />
                       <Copy v-else class="h-3.5 w-3.5" />
@@ -878,7 +1020,7 @@ function switchTab(tab: 'cloudflare' | 'tailscale' | 'wireguard') {
               </tr>
             </thead>
             <tbody class="divide-y divide-slate-200/60">
-              <tr v-for="peer in tailscale.peers" :key="peer.id" class="hover:bg-white/50 transition">
+              <tr v-for="peer in tailscale.peers" :key="peer.id" class="hover:bg-slate-50/60 transition">
                 <td class="py-2.5 px-3 text-slate-900 font-semibold flex items-center gap-2">
                   <Smartphone v-if="peer.os === 'iOS' || peer.os === 'android'" class="h-3.5 w-3.5 text-slate-600" />
                   <Laptop v-else-if="peer.os === 'macOS' || peer.os === 'windows'" class="h-3.5 w-3.5 text-slate-600" />
@@ -889,8 +1031,8 @@ function switchTab(tab: 'cloudflare' | 'tailscale' | 'wireguard') {
                 <td class="py-2.5 px-3 text-purple-700 font-bold">{{ peer.tailscale_ips?.[0] }}</td>
                 <td class="py-2.5 px-3 text-slate-600 truncate max-w-xs">{{ peer.dns_name }}</td>
                 <td class="py-2.5 px-3">
-                  <span v-if="peer.online" class="inline-flex items-center gap-1 text-[10px] font-semibold text-emerald-600">
-                    <span class="h-1.5 w-1.5 rounded-full bg-emerald-400"></span> Online
+                  <span v-if="peer.online" class="inline-flex items-center gap-1 text-[10px] font-semibold text-emerald-700">
+                    <span class="h-1.5 w-1.5 rounded-full bg-emerald-500"></span> Online
                   </span>
                   <span v-else class="text-slate-500 text-[10px]">Offline</span>
                 </td>
@@ -906,8 +1048,22 @@ function switchTab(tab: 'cloudflare' | 'tailscale' | 'wireguard') {
     <!-- ========================================================================= -->
     <div v-show="activeTab === 'wireguard'" class="space-y-6">
       <ProviderSetupGuide provider="wireguard" />
+
+      <div v-if="wireguardLoadError" role="alert" class="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-red-200 bg-red-50 p-3 text-xs text-red-800">
+        <div class="flex items-center gap-2">
+          <AlertCircle class="h-4 w-4 shrink-0 text-red-600" />
+          <span>{{ wireguardLoadError }}</span>
+        </div>
+        <button type="button" class="cyber-btn-secondary text-[11px]" @click="fetchWireguard">Retry</button>
+      </div>
+
       <!-- WireGuard Header Card -->
       <div class="cyber-card space-y-4">
+        <div v-if="loadingWireguard && !wireguard" role="status" class="flex items-center gap-2 text-xs text-slate-500">
+          <RefreshCw class="h-3.5 w-3.5 animate-spin text-emerald-600" />
+          <span>Loading WireGuard status…</span>
+        </div>
+
         <div class="flex flex-col md:flex-row md:items-center justify-between gap-4">
           <div class="flex items-center gap-3">
             <div class="rounded-xl border border-emerald-500/30 bg-emerald-50/40 p-3 text-emerald-600">
@@ -918,7 +1074,7 @@ function switchTab(tab: 'cloudflare' | 'tailscale' | 'wireguard') {
                 WireGuard VPN Interface
                 <span
                   v-if="wireguard?.running"
-                  class="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-emerald-500/10 text-emerald-600 border border-emerald-500/30"
+                  class="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-emerald-500/10 text-emerald-700 border border-emerald-500/30"
                 >
                   ACTIVE
                 </span>
@@ -926,7 +1082,7 @@ function switchTab(tab: 'cloudflare' | 'tailscale' | 'wireguard') {
                   v-else
                   class="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-slate-100 text-slate-600 border border-slate-300"
                 >
-                  {{ wireguard?.installed ? 'STOPPED' : 'Not installed' }}
+                  {{ wireguardLoadError ? 'UNAVAILABLE' : wireguard?.installed ? 'STOPPED' : 'Not installed' }}
                 </span>
               </h2>
               <p class="text-xs text-slate-600">
@@ -935,7 +1091,7 @@ function switchTab(tab: 'cloudflare' | 'tailscale' | 'wireguard') {
             </div>
           </div>
 
-          <div class="flex items-center gap-2">
+          <div class="flex flex-wrap items-center gap-2">
             <button
               v-if="!wireguard?.running"
               @click="controlWireguard('start')"
@@ -943,7 +1099,7 @@ function switchTab(tab: 'cloudflare' | 'tailscale' | 'wireguard') {
               class="cyber-btn flex items-center gap-1.5 text-xs bg-emerald-600 hover:bg-emerald-500"
             >
               <Play class="h-3.5 w-3.5" />
-              <span>Enable WireGuard</span>
+              <span>{{ wireguardActionLoading ? 'Starting…' : 'Enable WireGuard' }}</span>
             </button>
             <button
               v-else
@@ -952,7 +1108,7 @@ function switchTab(tab: 'cloudflare' | 'tailscale' | 'wireguard') {
               class="cyber-btn-secondary flex items-center gap-1.5 text-xs text-rose-700 hover:border-rose-500/50"
             >
               <Square class="h-3.5 w-3.5" />
-              <span>Stop Container</span>
+              <span>{{ wireguardActionLoading ? 'Stopping…' : 'Stop Container' }}</span>
             </button>
             <button
               v-if="wireguard?.running"
@@ -961,16 +1117,31 @@ function switchTab(tab: 'cloudflare' | 'tailscale' | 'wireguard') {
               class="cyber-btn-secondary flex items-center gap-1.5 text-xs text-slate-700"
               title="Restart WireGuard"
             >
-              <RotateCcw class="h-3.5 w-3.5" />
+              <RotateCcw class="h-3.5 w-3.5" :class="wireguardActionLoading ? 'animate-spin' : ''" />
             </button>
             <button
-              @click="showAddPeerModal = true"
+              @click="openAddPeerModal"
               class="cyber-btn flex items-center gap-1.5 text-xs bg-indigo-600 hover:bg-indigo-500"
             >
               <Plus class="h-3.5 w-3.5" />
               <span>Add Client Peer</span>
             </button>
           </div>
+        </div>
+
+        <!-- WireGuard Feedback Alert -->
+        <div
+          v-if="wireguardMsg"
+          role="status"
+          class="p-3 rounded-lg text-xs font-mono flex items-center justify-between gap-2"
+          :class="wireguardMsg.type === 'success' ? 'bg-emerald-50/80 border border-emerald-200 text-emerald-800' : 'bg-rose-50/80 border border-rose-200 text-rose-800'"
+        >
+          <div class="flex items-center gap-2">
+            <CheckCircle2 v-if="wireguardMsg.type === 'success'" class="h-4 w-4 shrink-0" />
+            <AlertCircle v-else class="h-4 w-4 shrink-0" />
+            <span>{{ wireguardMsg.text }}</span>
+          </div>
+          <button type="button" class="opacity-70 hover:opacity-100 px-1" aria-label="Dismiss message" @click="wireguardMsg = null">&times;</button>
         </div>
 
         <!-- WireGuard Interface Status -->
@@ -994,7 +1165,7 @@ function switchTab(tab: 'cloudflare' | 'tailscale' | 'wireguard') {
 
       <!-- Container Exposures for WireGuard -->
       <div class="cyber-card space-y-3">
-        <div class="flex items-center justify-between">
+        <div class="flex flex-wrap items-center justify-between gap-2">
           <div class="flex items-center gap-2">
             <Box class="h-4 w-4 text-emerald-600" />
             <h3 class="text-xs font-semibold text-slate-800">Exposed Containers on WireGuard VPN</h3>
@@ -1011,8 +1182,18 @@ function switchTab(tab: 'cloudflare' | 'tailscale' | 'wireguard') {
           </button>
         </div>
 
-        <div v-if="wireguardContainers.length === 0" class="py-8 text-center text-xs text-slate-500 border border-dashed border-slate-200 rounded-xl bg-slate-50/40 space-y-2">
-          <Shield class="h-6 w-6 text-slate-600 mx-auto" />
+        <div v-if="containersError" role="alert" class="rounded-lg border border-red-200 bg-red-50 p-3 text-xs text-red-800 flex items-center justify-between gap-2">
+          <span>{{ containersError }}</span>
+          <button type="button" class="cyber-btn-secondary text-[11px]" @click="fetchContainerExposures">Retry</button>
+        </div>
+
+        <div v-else-if="loadingContainers && containerExposures.length === 0" role="status" class="py-6 flex items-center justify-center gap-2 text-xs text-slate-500">
+          <RefreshCw class="h-3.5 w-3.5 animate-spin text-emerald-600" />
+          <span>Loading exposed containers…</span>
+        </div>
+
+        <div v-else-if="wireguardContainers.length === 0" class="py-8 text-center text-xs text-slate-500 border border-dashed border-slate-200 rounded-xl bg-slate-50/40 space-y-2">
+          <Shield class="h-6 w-6 text-slate-400 mx-auto" />
           <p>No containers have a saved WireGuard access address. Configure your VPN routing before adding an address here.</p>
           <button
             @click="openContainerAccess(null, 'private', 'wireguard')"
@@ -1035,14 +1216,14 @@ function switchTab(tab: 'cloudflare' | 'tailscale' | 'wireguard') {
               </tr>
             </thead>
             <tbody class="divide-y divide-slate-200/60">
-              <tr v-for="c in wireguardContainers" :key="c.id" class="hover:bg-white/50 transition">
+              <tr v-for="c in wireguardContainers" :key="c.id" class="hover:bg-slate-50/60 transition">
                 <td class="py-2.5 px-3 font-semibold text-slate-900">
                   {{ c.name }}
                   <span class="block text-[10px] text-slate-500 font-normal truncate max-w-xs">{{ c.image }}</span>
                 </td>
                 <td class="py-2.5 px-3">
-                  <span v-if="c.running" class="inline-flex items-center gap-1 text-[10px] font-semibold text-emerald-600">
-                    <span class="h-1.5 w-1.5 rounded-full bg-emerald-400"></span> Running
+                  <span v-if="c.running" class="inline-flex items-center gap-1 text-[10px] font-semibold text-emerald-700">
+                    <span class="h-1.5 w-1.5 rounded-full bg-emerald-500"></span> Running
                   </span>
                   <span v-else class="text-slate-500 text-[10px]">Stopped</span>
                 </td>
@@ -1056,6 +1237,7 @@ function switchTab(tab: 'cloudflare' | 'tailscale' | 'wireguard') {
                       v-if="c.wireguard_url"
                       @click="copyText('wg_url_' + c.name, c.wireguard_url)"
                       class="text-slate-500 hover:text-emerald-700"
+                      aria-label="Copy WireGuard URL"
                     >
                       <Check v-if="copied['wg_url_' + c.name]" class="h-3.5 w-3.5 text-emerald-600" />
                       <Copy v-else class="h-3.5 w-3.5" />
@@ -1077,24 +1259,36 @@ function switchTab(tab: 'cloudflare' | 'tailscale' | 'wireguard') {
       </div>
 
       <!-- WireGuard Peers Grid -->
-      <div v-if="wireguard?.peers && wireguard.peers.length > 0" class="space-y-3">
+      <div v-if="wireguard" class="space-y-3">
         <h3 class="text-xs font-semibold text-slate-800 flex items-center gap-2">
-          <Users class="h-4 w-4 text-emerald-600" /> Configured Peer Tunnels ({{ wireguard.peers.length }})
+          <Users class="h-4 w-4 text-emerald-600" /> Configured Peer Tunnels ({{ wireguard.peers?.length || 0 }})
         </h3>
 
-        <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
+        <div v-if="!wireguard.peers || wireguard.peers.length === 0" class="cyber-card py-8 text-center text-xs text-slate-500 border-dashed space-y-2">
+          <Users class="h-6 w-6 text-slate-400 mx-auto" />
+          <p>No WireGuard client peers configured yet.</p>
+          <button
+            @click="openAddPeerModal"
+            class="cyber-btn-secondary text-xs text-emerald-700 hover:border-emerald-500/50 inline-flex items-center gap-1.5"
+          >
+            <Plus class="h-3 w-3" />
+            <span>Add Client Peer</span>
+          </button>
+        </div>
+
+        <div v-else class="grid grid-cols-1 md:grid-cols-3 gap-4">
           <div
             v-for="peer in wireguard.peers"
             :key="peer.name"
             class="cyber-card p-4 space-y-3 flex flex-col justify-between"
           >
             <div>
-              <div class="flex items-center justify-between mb-2">
-                <span class="text-sm font-bold text-slate-900 flex items-center gap-1.5">
-                  <Shield class="h-4 w-4 text-emerald-600" />
-                  {{ peer.name }}
+              <div class="flex items-center justify-between gap-2 mb-2">
+                <span class="text-sm font-bold text-slate-900 flex items-center gap-1.5 truncate">
+                  <Shield class="h-4 w-4 text-emerald-600 shrink-0" />
+                  <span class="truncate">{{ peer.name }}</span>
                 </span>
-                <span class="text-[10px] px-2 py-0.5 rounded-full bg-emerald-500/10 text-emerald-600 border border-emerald-500/30 font-mono">
+                <span class="text-[10px] px-2 py-0.5 rounded-full bg-emerald-500/10 text-emerald-700 border border-emerald-500/30 font-mono shrink-0">
                   {{ peer.allowed_ips || '10.13.13.x' }}
                 </span>
               </div>
@@ -1108,37 +1302,60 @@ function switchTab(tab: 'cloudflare' | 'tailscale' | 'wireguard') {
               </div>
             </div>
 
-            <div class="pt-3 border-t border-slate-200 flex items-center justify-between gap-1.5">
-              <button
-                v-if="peer.qr_code_data_url"
-                @click="openPeerQr(peer)"
-                class="cyber-btn-secondary text-xs flex-1 py-1.5 flex items-center justify-center gap-1 text-emerald-700"
-              >
-                <QrCode class="h-3.5 w-3.5" />
-                <span>QR</span>
-              </button>
-              <button
-                v-if="peer.config_text"
-                @click="openPeerConfig(peer)"
-                class="cyber-btn-secondary text-xs flex-1 py-1.5 flex items-center justify-center gap-1 text-slate-700"
-              >
-                <span>Config</span>
-              </button>
-              <button
-                v-if="peer.config_text"
-                @click="downloadPeerConfig(peer)"
-                class="cyber-btn-secondary text-xs p-1.5 text-slate-600 hover:text-slate-900"
-                title="Download .conf file"
-              >
-                <Download class="h-3.5 w-3.5" />
-              </button>
-              <button
-                @click="deleteWireguardPeer(peer.name)"
-                class="cyber-btn-secondary text-xs p-1.5 text-rose-600 hover:bg-rose-50/60"
-                title="Delete peer"
-              >
-                <Trash2 class="h-3.5 w-3.5" />
-              </button>
+            <div class="pt-3 border-t border-slate-200 flex flex-wrap items-center justify-between gap-1.5">
+              <template v-if="confirmDeletePeer === peer.name">
+                <span class="text-[11px] text-rose-700 font-medium">Delete peer?</span>
+                <div class="flex items-center gap-1.5">
+                  <button
+                    @click="confirmDeletePeer = null"
+                    :disabled="deletingPeer === peer.name"
+                    class="cyber-btn-secondary text-[11px] py-1 px-2"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    @click="deleteWireguardPeer(peer.name)"
+                    :disabled="deletingPeer === peer.name"
+                    class="cyber-btn-danger text-[11px] py-1 px-2"
+                  >
+                    {{ deletingPeer === peer.name ? 'Deleting…' : 'Confirm' }}
+                  </button>
+                </div>
+              </template>
+              <template v-else>
+                <button
+                  v-if="peer.qr_code_data_url"
+                  @click="openPeerQr(peer)"
+                  class="cyber-btn-secondary text-xs flex-1 py-1.5 flex items-center justify-center gap-1 text-emerald-700"
+                >
+                  <QrCode class="h-3.5 w-3.5" />
+                  <span>QR</span>
+                </button>
+                <button
+                  v-if="peer.config_text"
+                  @click="openPeerConfig(peer)"
+                  class="cyber-btn-secondary text-xs flex-1 py-1.5 flex items-center justify-center gap-1 text-slate-700"
+                >
+                  <span>Config</span>
+                </button>
+                <button
+                  v-if="peer.config_text"
+                  @click="downloadPeerConfig(peer)"
+                  class="cyber-btn-secondary text-xs p-1.5 text-slate-600 hover:text-slate-900"
+                  title="Download .conf file"
+                  aria-label="Download .conf file"
+                >
+                  <Download class="h-3.5 w-3.5" />
+                </button>
+                <button
+                  @click="deleteWireguardPeer(peer.name)"
+                  class="cyber-btn-secondary text-xs p-1.5 text-rose-600 hover:bg-rose-50/60"
+                  title="Delete peer"
+                  aria-label="Delete peer"
+                >
+                  <Trash2 class="h-3.5 w-3.5" />
+                </button>
+              </template>
             </div>
           </div>
         </div>
@@ -1152,15 +1369,17 @@ function switchTab(tab: 'cloudflare' | 'tailscale' | 'wireguard') {
     <!-- Add WireGuard Peer Modal -->
     <div
       v-if="showAddPeerModal"
-      class="fixed inset-0 z-50 flex items-center justify-center bg-slate-50/80 backdrop-blur-sm p-4"
+      class="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/40 backdrop-blur-sm p-4"
+      @click.self="closeModals"
+      @keydown.escape="closeModals"
     >
-      <div class="cyber-card w-full max-w-md p-6 space-y-4 border-slate-300">
+      <div class="cyber-card w-full max-w-md p-6 space-y-4 border-slate-300 shadow-xl">
         <div class="flex items-center justify-between">
           <h3 class="text-sm font-bold text-slate-900 flex items-center gap-2">
             <Plus class="h-4 w-4 text-emerald-600" />
             Generate New WireGuard Client Peer
           </h3>
-          <button @click="showAddPeerModal = false" class="text-slate-600 hover:text-slate-900 text-xs">✕</button>
+          <button @click="closeModals" class="text-slate-500 hover:text-slate-900 text-xs px-1" aria-label="Close modal">✕</button>
         </div>
 
         <div class="space-y-3 text-xs">
@@ -1172,7 +1391,10 @@ function switchTab(tab: 'cloudflare' | 'tailscale' | 'wireguard') {
               placeholder="e.g. iPhone, Work-MacBook, iPad"
               class="cyber-input font-mono text-xs"
               autofocus
+              @input="addPeerError = ''"
+              @keyup.enter="handleAddWireguardPeer"
             />
+            <p class="mt-1 text-[10px] text-slate-500">Letters, numbers, hyphens, and underscores only.</p>
           </div>
 
           <div>
@@ -1182,7 +1404,7 @@ function switchTab(tab: 'cloudflare' | 'tailscale' | 'wireguard') {
                 type="button"
                 @click="newPeerAllowedIPs = 'containers'"
                 class="p-2.5 rounded-lg border text-left transition"
-                :class="newPeerAllowedIPs === 'containers' ? 'border-emerald-500 bg-emerald-50/40 text-emerald-700' : 'border-slate-200 bg-white text-slate-600'"
+                :class="newPeerAllowedIPs === 'containers' ? 'border-emerald-500 bg-emerald-50/60 text-emerald-800' : 'border-slate-200 bg-white text-slate-600'"
               >
                 <div class="font-semibold text-xs">Containers & LAN</div>
                 <div class="text-[10px] text-slate-500">Split tunnel for Docker containers</div>
@@ -1192,25 +1414,30 @@ function switchTab(tab: 'cloudflare' | 'tailscale' | 'wireguard') {
                 type="button"
                 @click="newPeerAllowedIPs = 'all'"
                 class="p-2.5 rounded-lg border text-left transition"
-                :class="newPeerAllowedIPs === 'all' ? 'border-emerald-500 bg-emerald-50/40 text-emerald-700' : 'border-slate-200 bg-white text-slate-600'"
+                :class="newPeerAllowedIPs === 'all' ? 'border-emerald-500 bg-emerald-50/60 text-emerald-800' : 'border-slate-200 bg-white text-slate-600'"
               >
                 <div class="font-semibold text-xs">Full Tunnel</div>
                 <div class="text-[10px] text-slate-500">Routes 0.0.0.0/0 (all traffic)</div>
               </button>
             </div>
           </div>
+
+          <div v-if="addPeerError" role="alert" class="rounded-lg border border-red-200 bg-red-50 p-2.5 text-xs text-red-800 flex items-center gap-2">
+            <AlertCircle class="h-4 w-4 text-red-600 shrink-0" />
+            <span>{{ addPeerError }}</span>
+          </div>
         </div>
 
         <div class="flex items-center justify-end gap-2 pt-2 border-t border-slate-200">
           <button
-            @click="showAddPeerModal = false"
+            @click="closeModals"
             class="cyber-btn-secondary text-xs py-2 px-3"
           >
             Cancel
           </button>
           <button
             @click="handleAddWireguardPeer"
-            :disabled="addingPeer || !newPeerName"
+            :disabled="addingPeer || !newPeerName.trim()"
             class="cyber-btn text-xs py-2 px-4 bg-emerald-600 hover:bg-emerald-500"
           >
             {{ addingPeer ? 'Generating…' : 'Generate Peer' }}
@@ -1222,18 +1449,23 @@ function switchTab(tab: 'cloudflare' | 'tailscale' | 'wireguard') {
     <!-- QR Code Modal -->
     <div
       v-if="showQrModal && selectedWgPeer"
-      class="fixed inset-0 z-50 flex items-center justify-center bg-slate-50/80 backdrop-blur-sm p-4"
+      class="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/40 backdrop-blur-sm p-4"
+      @click.self="closeModals"
+      @keydown.escape="closeModals"
     >
-      <div class="cyber-card w-full max-w-sm p-5 space-y-4 border-slate-300 text-center">
-        <h3 class="text-sm font-bold text-slate-900 flex items-center justify-center gap-2">
-          <Shield class="h-4 w-4 text-emerald-600" />
-          {{ selectedWgPeer.name }} QR Code
-        </h3>
+      <div class="cyber-card w-full max-w-sm p-5 space-y-4 border-slate-300 text-center shadow-xl">
+        <div class="flex items-center justify-between">
+          <h3 class="text-sm font-bold text-slate-900 flex items-center gap-2">
+            <Shield class="h-4 w-4 text-emerald-600" />
+            {{ selectedWgPeer.name }} QR Code
+          </h3>
+          <button @click="closeModals" class="text-slate-500 hover:text-slate-900 text-xs px-1" aria-label="Close modal">✕</button>
+        </div>
         <p class="text-[11px] text-slate-600">
           Scan this QR code with the WireGuard app on iOS or Android to import instantly.
         </p>
 
-        <div class="bg-white p-3 rounded-2xl inline-block mx-auto border border-slate-300 shadow-xl">
+        <div class="bg-white p-3 rounded-2xl inline-block mx-auto border border-slate-300 shadow-lg">
           <img
             v-if="selectedWgPeer.qr_code_data_url"
             :src="selectedWgPeer.qr_code_data_url"
@@ -1242,7 +1474,7 @@ function switchTab(tab: 'cloudflare' | 'tailscale' | 'wireguard') {
           />
         </div>
 
-        <div class="text-xs font-mono text-emerald-600 font-bold">
+        <div class="text-xs font-mono text-emerald-700 font-bold">
           Assigned IP: {{ selectedWgPeer.allowed_ips }}
         </div>
 
@@ -1255,7 +1487,7 @@ function switchTab(tab: 'cloudflare' | 'tailscale' | 'wireguard') {
             <span>Download .conf</span>
           </button>
           <button
-            @click="showQrModal = false; selectedWgPeer = null;"
+            @click="closeModals"
             class="cyber-btn flex-1 text-xs py-2"
           >
             Close
@@ -1267,22 +1499,27 @@ function switchTab(tab: 'cloudflare' | 'tailscale' | 'wireguard') {
     <!-- Config Text Modal -->
     <div
       v-if="showConfigModal && selectedWgPeer"
-      class="fixed inset-0 z-50 flex items-center justify-center bg-slate-50/80 backdrop-blur-sm p-4"
+      class="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/40 backdrop-blur-sm p-4"
+      @click.self="closeModals"
+      @keydown.escape="closeModals"
     >
-      <div class="cyber-card w-full max-w-lg p-5 space-y-4 border-slate-300">
+      <div class="cyber-card w-full max-w-lg p-5 space-y-4 border-slate-300 shadow-xl">
         <div class="flex items-center justify-between">
           <h3 class="text-sm font-bold text-slate-900 flex items-center gap-2">
             <Shield class="h-4 w-4 text-emerald-600" />
             {{ selectedWgPeer.name }} Client Configuration
           </h3>
-          <button
-            @click="copyText('wg_cfg', selectedWgPeer.config_text || '')"
-            class="cyber-btn-secondary text-xs flex items-center gap-1 py-1 px-2.5"
-          >
-            <Check v-if="copied['wg_cfg']" class="h-3 w-3 text-emerald-600" />
-            <Copy v-else class="h-3 w-3" />
-            <span>{{ copied['wg_cfg'] ? 'Copied' : 'Copy' }}</span>
-          </button>
+          <div class="flex items-center gap-2">
+            <button
+              @click="copyText('wg_cfg', selectedWgPeer.config_text || '')"
+              class="cyber-btn-secondary text-xs flex items-center gap-1 py-1 px-2.5"
+            >
+              <Check v-if="copied['wg_cfg']" class="h-3 w-3 text-emerald-600" />
+              <Copy v-else class="h-3 w-3" />
+              <span>{{ copied['wg_cfg'] ? 'Copied' : 'Copy' }}</span>
+            </button>
+            <button @click="closeModals" class="text-slate-500 hover:text-slate-900 text-xs px-1" aria-label="Close modal">✕</button>
+          </div>
         </div>
 
         <textarea
@@ -1301,7 +1538,7 @@ function switchTab(tab: 'cloudflare' | 'tailscale' | 'wireguard') {
             <span>Download .conf</span>
           </button>
           <button
-            @click="showConfigModal = false; selectedWgPeer = null;"
+            @click="closeModals"
             class="cyber-btn text-xs py-2 px-4"
           >
             Close
