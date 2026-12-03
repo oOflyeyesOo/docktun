@@ -1,7 +1,8 @@
 <script setup lang="ts">
-import { ref } from 'vue'
+import { ref, watch } from 'vue'
 import { Terminal, RotateCcw, Play, Check, Copy, Trash2 } from 'lucide-vue-next'
 import { useApi } from '../../../../composables/useApi'
+import { useClipboardFeedback } from '../../../../composables/useClipboardFeedback'
 
 const props = defineProps<{
   containerId: string
@@ -21,8 +22,21 @@ const copiedOutput = ref(false)
 
 const presets = ['ls -la', 'ps aux', 'env', 'df -h', 'ip a', 'uptime']
 
+const terminalClipboard = useClipboardFeedback<string>(key => { copiedOutput.value = Boolean(key) })
+
+watch(() => props.containerId, () => {
+  execCmd.value = ''
+  execOutput.value = ''
+  execExitCode.value = null
+  execLoading.value = false
+  historyIndex.value = -1
+  savedCmd.value = ''
+  terminalClipboard.reset()
+})
+
 async function runContainerExec() {
-  if (!props.containerId || !execCmd.value.trim() || execLoading.value) return
+  const targetId = props.containerId
+  if (!targetId || !execCmd.value.trim() || execLoading.value) return
   const cmd = execCmd.value.trim()
   execLoading.value = true
   execOutput.value = `// EXECUTING: ${cmd}...\n`
@@ -37,19 +51,25 @@ async function runContainerExec() {
 
   try {
     const res = await apiFetch<{ output: string; exit_code: number }>(
-      `/api/docker/containers/${props.containerId}/exec`,
+      `/api/docker/containers/${targetId}/exec`,
       {
         method: 'POST',
         body: JSON.stringify({ command: cmd }),
       }
     )
+    if (props.containerId !== targetId) return
     execOutput.value = res.output || '(Command completed with no output)'
     execExitCode.value = res.exit_code
   } catch (err: any) {
+    if (props.containerId !== targetId) return
     execOutput.value = `ERROR: ${err.message || err}`
     execExitCode.value = 1
   } finally {
-    execLoading.value = false
+    if (props.containerId === targetId) {
+      execLoading.value = false
+    } else {
+      execLoading.value = false
+    }
   }
 }
 
@@ -81,17 +101,9 @@ function onHistoryDown() {
   }
 }
 
-async function copyOutput() {
+function copyOutput() {
   if (!execOutput.value) return
-  try {
-    await navigator.clipboard.writeText(execOutput.value)
-    copiedOutput.value = true
-    setTimeout(() => {
-      copiedOutput.value = false
-    }, 2000)
-  } catch (err) {
-    console.error('Failed to copy output:', err)
-  }
+  return terminalClipboard.copy('output', execOutput.value)
 }
 
 function clearOutput() {

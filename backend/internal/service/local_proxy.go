@@ -161,7 +161,7 @@ func (p *LocalProxy) Apply(ctx context.Context, input LocalProxyConfig) (LocalPr
 }
 
 func validProxyToken(value string, hostname bool) bool {
-	if value == "" {
+	if value == "" || strings.HasPrefix(value, "-") {
 		return false
 	}
 	for _, char := range value {

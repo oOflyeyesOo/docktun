@@ -37,59 +37,98 @@ async function fetchProjects() {
   }
 }
 
+let fileRequestSeq = 0
+let saveInFlight = false
+
 async function fetchFile() {
   if (!selectedId.value) return
+  const reqId = ++fileRequestSeq
+  const targetId = selectedId.value
+  const targetFile = activeFile.value
   loadingFile.value = true
   statusMessage.value = null
   try {
-    const endpoint = activeFile.value === 'compose'
-      ? `/api/projects/${selectedId.value}/compose`
-      : `/api/projects/${selectedId.value}/env`
+    const endpoint = targetFile === 'compose'
+      ? `/api/projects/${targetId}/compose`
+      : `/api/projects/${targetId}/env`
     const res = await apiFetch<{ content: string }>(endpoint)
+    if (reqId !== fileRequestSeq || selectedId.value !== targetId || activeFile.value !== targetFile) return
     content.value = res.content || ''
     originalContent.value = content.value
   } catch (e: any) {
+    if (reqId !== fileRequestSeq) return
     content.value = ''
     originalContent.value = ''
-    statusMessage.value = { type: 'error', text: e.message || `Failed to load ${activeFile.value}` }
+    statusMessage.value = { type: 'error', text: e.message || `Failed to load ${targetFile}` }
   } finally {
-    loadingFile.value = false
+    if (reqId === fileRequestSeq) {
+      loadingFile.value = false
+    }
   }
 }
 
 async function saveFile() {
-  if (!selectedId.value) return
+  if (!selectedId.value || saveInFlight) return
+  const targetId = selectedId.value
+  const targetFile = activeFile.value
+  const payloadContent = content.value
   saving.value = true
+  saveInFlight = true
   statusMessage.value = null
   try {
-    const endpoint = activeFile.value === 'compose'
-      ? `/api/projects/${selectedId.value}/compose`
-      : `/api/projects/${selectedId.value}/env`
+    const endpoint = targetFile === 'compose'
+      ? `/api/projects/${targetId}/compose`
+      : `/api/projects/${targetId}/env`
     await apiFetch(endpoint, {
       method: 'PUT',
-      body: JSON.stringify({ content: content.value }),
+      body: JSON.stringify({ content: payloadContent }),
     })
-    originalContent.value = content.value
+    if (selectedId.value === targetId && activeFile.value === targetFile) {
+      originalContent.value = payloadContent
+    }
     statusMessage.value = {
       type: 'success',
-      text: `${activeFile.value === 'compose' ? 'docker-compose.yml' : '.env'} saved. Restart the stack to apply changes.`,
+      text: `${targetFile === 'compose' ? 'docker-compose.yml' : '.env'} saved. Restart the stack to apply changes.`,
     }
   } catch (e: any) {
     statusMessage.value = { type: 'error', text: e.message || 'Failed to save file' }
   } finally {
     saving.value = false
+    saveInFlight = false
   }
 }
 
 async function runStackAction(action: 'up' | 'down' | 'restart') {
   if (!selectedId.value) return
+  const targetId = selectedId.value
   actionLoading.value = action
   statusMessage.value = null
   try {
-    await apiFetch(`/api/projects/${selectedId.value}/${action}`, { method: 'POST' })
+    const res: any = await apiFetch(`/api/projects/${targetId}/${action}`, { method: 'POST' })
+    const opId = res?.operation_id
+    if (opId) {
+      // Poll until the background compose operation finishes
+      for (let i = 0; i < 60; i++) {
+        await new Promise((r) => setTimeout(r, 1000))
+        const out = await apiFetch<{ done: boolean; output?: string[] }>(`/api/projects/${targetId}/output?operation_id=${encodeURIComponent(opId)}`)
+        if (out?.done) {
+          const lines = Array.isArray(out.output) ? out.output : []
+          const errLine = lines.find((l) => l.includes('[ERROR]'))
+          if (errLine) {
+            statusMessage.value = { type: 'error', text: errLine }
+          } else {
+            statusMessage.value = {
+              type: 'success',
+              text: `Stack ${action === 'up' ? 'started' : action === 'down' ? 'stopped' : 'restarted'} successfully.`,
+            }
+          }
+          return
+        }
+      }
+    }
     statusMessage.value = {
       type: 'success',
-      text: `Stack ${action === 'up' ? 'started' : action === 'down' ? 'stopped' : 'restarted'} successfully.`,
+      text: `Stack ${action === 'up' ? 'start' : action === 'down' ? 'stop' : 'restart'} requested.`,
     }
   } catch (e: any) {
     statusMessage.value = { type: 'error', text: e.message || `Failed to ${action} stack` }

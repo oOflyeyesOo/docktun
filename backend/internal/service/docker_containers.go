@@ -871,9 +871,20 @@ func (s *DockerContainers) EnsureNetworkID(network string) (string, error) {
 	return providers.resolveNetwork(ctx, network)
 }
 
+func validDockerRef(ref string) bool {
+	trimmed := strings.TrimSpace(ref)
+	return trimmed != "" && !strings.HasPrefix(trimmed, "-") && !strings.ContainsAny(trimmed, " \t\r\n")
+}
+
 func (s *DockerContainers) ConnectNetwork(id string, network string) error {
+	if !validDockerRef(id) {
+		return errors.New("invalid container reference")
+	}
 	if network == "" {
 		network = s.DefaultNetwork()
+	}
+	if !validDockerRef(network) {
+		return errors.New("invalid network reference")
 	}
 	netTarget, err := s.EnsureNetworkID(network)
 	if err != nil {
@@ -892,8 +903,14 @@ func (s *DockerContainers) ConnectNetwork(id string, network string) error {
 }
 
 func (s *DockerContainers) DisconnectNetwork(id string, network string) error {
+	if !validDockerRef(id) {
+		return errors.New("invalid container reference")
+	}
 	if network == "" {
 		network = s.DefaultNetwork()
+	}
+	if !validDockerRef(network) {
+		return errors.New("invalid network reference")
 	}
 	cmd := exec.Command("docker", "network", "disconnect", network, id)
 	out, err := cmd.CombinedOutput()
@@ -1148,6 +1165,9 @@ func (s *DockerContainers) runContainerControl(args ...string) error {
 }
 
 func (s *DockerContainers) Start(id string) error {
+	if !validDockerRef(id) {
+		return errors.New("invalid container reference")
+	}
 	_ = s.EnsureDatabaseLinks(id)
 	err := RetryOnPortConflict(context.Background(), func() error {
 		s.exposureMu.Lock()
@@ -1160,6 +1180,9 @@ func (s *DockerContainers) Start(id string) error {
 	return s.finishTailscaleStart(id)
 }
 func (s *DockerContainers) Stop(id string) error {
+	if !validDockerRef(id) {
+		return errors.New("invalid container reference")
+	}
 	target, err := s.destructiveContainerTarget(id)
 	if err != nil {
 		return err
@@ -1167,6 +1190,9 @@ func (s *DockerContainers) Stop(id string) error {
 	return s.runContainerControl("stop", target)
 }
 func (s *DockerContainers) Restart(id string) error {
+	if !validDockerRef(id) {
+		return errors.New("invalid container reference")
+	}
 	_ = s.EnsureDatabaseLinks(id)
 	err := RetryOnPortConflict(context.Background(), func() error {
 		s.exposureMu.Lock()
@@ -1215,6 +1241,9 @@ func (s *DockerContainers) BatchAction(ids []string, action string) []BatchActio
 }
 
 func (s *DockerContainers) Remove(id string, force bool) error {
+	if !validDockerRef(id) {
+		return errors.New("invalid container reference")
+	}
 	target, err := s.destructiveContainerTarget(id)
 	if err != nil {
 		return err
@@ -1228,6 +1257,9 @@ func (s *DockerContainers) Remove(id string, force bool) error {
 }
 
 func (s *DockerContainers) Logs(id string, tail int, timestamps bool) (string, error) {
+	if !validDockerRef(id) {
+		return "", errors.New("invalid container reference")
+	}
 	if tail <= 0 {
 		tail = 100
 	}
@@ -1238,7 +1270,7 @@ func (s *DockerContainers) Logs(id string, tail int, timestamps bool) (string, e
 	if timestamps {
 		args = append(args, "--timestamps")
 	}
-	args = append(args, id)
+	args = append(args, "--", id)
 
 	cmd := exec.CommandContext(ctx, "docker", args...)
 	out, err := cmd.CombinedOutput()
@@ -1809,6 +1841,9 @@ func dockerCommand(args ...string) error {
 }
 
 func (s *DockerContainers) Exec(id string, command string) (string, int, error) {
+	if !validDockerRef(id) {
+		return "", 1, errors.New("invalid container reference")
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 
@@ -2271,7 +2306,7 @@ func (s *DockerContainers) UpdateContainerResources(ctx context.Context, id stri
 		}
 	}
 
-	args = append(args, id)
+	args = append(args, "--", id)
 
 	updateCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
@@ -2966,6 +3001,10 @@ func SanitizeComposeFile(composePath string) bool {
 		if inPorts {
 			if strings.HasPrefix(trimmed, "-") {
 				rawPort := strings.TrimSpace(strings.TrimPrefix(trimmed, "-"))
+				// Never rewrite Compose variable interpolation expressions like 127.0.0.1:${PORT:-8080}:80
+				if strings.Contains(rawPort, "${") {
+					continue
+				}
 				// Remove inline comment if present
 				if cIdx := strings.Index(rawPort, "#"); cIdx != -1 {
 					rawPort = strings.TrimSpace(rawPort[:cIdx])

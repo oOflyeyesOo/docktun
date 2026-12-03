@@ -325,7 +325,15 @@ func (s *Projects) isSelf(path string) bool {
 	if s.selfPath == "" {
 		return false
 	}
-	return strings.TrimRight(path, "/") == strings.TrimRight(s.selfPath, "/")
+	cleanTarget := filepath.Clean(path)
+	if abs, err := filepath.Abs(path); err == nil {
+		cleanTarget = abs
+	}
+	cleanSelf := filepath.Clean(s.selfPath)
+	if abs, err := filepath.Abs(s.selfPath); err == nil {
+		cleanSelf = abs
+	}
+	return strings.TrimRight(cleanTarget, "/") == strings.TrimRight(cleanSelf, "/")
 }
 
 // DeleteProject removes stack resources by their exact Compose project label.
@@ -578,6 +586,12 @@ func (s *Projects) DeployStream(id int, p Project, ref string, onDone func(strin
 			return redactProjectGitOutput(msg, p.GitToken)
 		}
 
+		ref = strings.TrimSpace(ref)
+		if ref == "" || strings.HasPrefix(ref, "-") || strings.ContainsAny(ref, " \t\r\n") {
+			s.appendOutput(id, "[ERROR] invalid git reference")
+			return
+		}
+
 		s.appendOutput(id, "[STEP] git fetch --all")
 		if out, err := s.runGit(p.Path, "fetch", "--all"); err != nil {
 			s.appendOutput(id, sanitize("[ERROR] git fetch failed: "+out))
@@ -585,7 +599,7 @@ func (s *Projects) DeployStream(id int, p Project, ref string, onDone func(strin
 		}
 
 		s.appendOutput(id, "[STEP] git checkout "+ref)
-		if out, err := s.runGit(p.Path, "checkout", ref); err != nil {
+		if out, err := s.runGit(p.Path, "checkout", ref, "--"); err != nil {
 			s.appendOutput(id, sanitize("[ERROR] git checkout failed: "+out))
 			return
 		}

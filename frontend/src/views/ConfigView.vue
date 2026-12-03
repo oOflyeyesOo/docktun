@@ -315,8 +315,8 @@ const syncResults = ref<any[] | null>(null)
 async function loadBackendCfSettings() {
   try {
     const s = await apiFetch<any>('/api/cloudflare/settings')
-    if (s.account_id && !cfAccountId.value) cfAccountId.value = s.account_id
-    if (s.zone_id && !cfZoneId.value) cfZoneId.value = s.zone_id
+    if (s.account_id) cfAccountId.value = s.account_id
+    if (s.zone_id) cfZoneId.value = s.zone_id
     if (s.has_token) {
       cfApiHasToken.value = true
       cfApiMaskedToken.value = s.masked_token || '••••••••'
@@ -555,9 +555,12 @@ watch(
   }
 )
 
+let unmounted = false
+
 onMounted(async () => {
-  apiFetch<any[]>('/api/docker/containers').then(items => { knownContainers.value = items || [] }).catch(() => {})
+  apiFetch<any[]>('/api/docker/containers').then(items => { if (!unmounted) knownContainers.value = items || [] }).catch(() => {})
   await fetchConnector()
+  if (unmounted) return
   configurationReady.value = true
   const sub = route.query.sub as string
   if (sub && ['overview', 'ingress', 'tcp', 'api', 'backups', 'health'].includes(sub)) {
@@ -566,7 +569,9 @@ onMounted(async () => {
   }
 
   await loadConfig()
+  if (unmounted) return
   await loadBackendCfSettings()
+  if (unmounted) return
   fetchStatus()
   fetchMetrics()
   fetchHealth()
@@ -586,7 +591,11 @@ onMounted(async () => {
 })
 
 onUnmounted(() => {
-  if (metricsTimer) clearInterval(metricsTimer)
+  unmounted = true
+  if (metricsTimer) {
+    clearInterval(metricsTimer)
+    metricsTimer = null
+  }
 })
 </script>
 

@@ -2,6 +2,7 @@
 import { computed, onMounted, onUnmounted, ref } from 'vue'
 import { Plus, RefreshCw, Trash2, ArrowUp, ArrowDown, Code2, Eye, Activity, Copy, Check, Pause, Play, ExternalLink, Network } from 'lucide-vue-next'
 import { useApi } from '../composables/useApi'
+import { useClipboardFeedback } from '../composables/useClipboardFeedback'
 import { cloneConfiguration, effectiveOriginOption, originHost, originLocation, readIngressYaml, setOriginOption, validateIngressConfiguration, writeIngressYaml } from '../lib/cloudflare-ingress.mjs'
 const props = defineProps<{ remote: boolean; tunnelId?: string; containers?: any[] }>()
 const emit = defineEmits<{ saved: [any]; credentials: [] }>()
@@ -123,14 +124,9 @@ async function probe(row: Row) {
   finally { probing.value = null }
 }
 const copiedKey = ref<number | null>(null)
-async function copy(key: number, value: string) {
-  try {
-    await navigator.clipboard.writeText(value)
-    copiedKey.value = key
-    setTimeout(() => {
-      if (copiedKey.value === key) copiedKey.value = null
-    }, 2000)
-  } catch {}
+const ingressClipboard = useClipboardFeedback<number>(key => { copiedKey.value = key }, message => { error.value = message })
+function copy(key: number, value: string) {
+  return ingressClipboard.copy(key, value)
 }
 async function save(restart = false) {
   saving.value = true; error.value = ''; notice.value = null

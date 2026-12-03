@@ -78,7 +78,10 @@ func (h *Logs) Stream(w http.ResponseWriter, r *http.Request) {
 					conn.Close()
 					return
 				}
-				conn.WriteMessage(websocket.PingMessage, nil)
+				conn.SetWriteDeadline(time.Now().Add(5 * time.Second))
+				if err := conn.WriteMessage(websocket.PingMessage, nil); err != nil {
+					return
+				}
 			}
 		}
 	}()

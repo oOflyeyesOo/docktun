@@ -656,9 +656,10 @@ function switchTab(tab: 'cloudflare' | 'tailscale' | 'wireguard') {
           </p>
           <div class="flex items-center gap-3">
             <a
+              v-if="tailscale.auth_url && /^https?:\/\//i.test(tailscale.auth_url)"
               :href="tailscale.auth_url"
               target="_blank"
-              rel="noopener"
+              rel="noopener noreferrer"
               class="cyber-btn inline-flex items-center gap-1.5 text-xs bg-amber-600 hover:bg-amber-500"
             >
               <ExternalLink class="h-3.5 w-3.5" />

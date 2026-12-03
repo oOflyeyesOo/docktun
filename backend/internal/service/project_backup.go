@@ -25,7 +25,11 @@ func (s *Projects) Backup(id int, out io.Writer) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	root, err := os.OpenRoot(project.Path)
+	directory, err := s.resolveProjectDirectory(project.Path, false)
+	if err != nil {
+		return "", err
+	}
+	root, err := directory.open(false)
 	if err != nil {
 		return "", err
 	}

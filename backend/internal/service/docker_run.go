@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"sort"
 	"strings"
 	"sync"
@@ -14,6 +15,8 @@ import (
 
 	"docktun/internal/db"
 )
+
+var safeStackNameRegex = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_.-]*$`)
 
 type DockerRunJob struct {
 	redactor    *RunCommandRedactor
@@ -200,6 +203,10 @@ func (s *DockerRunService) StartRun(rawCmd string, mode string, connectCloudflar
 		parsed.ContainerName = customProjectName
 	}
 
+	if parsed.ContainerName != "" && (!safeStackNameRegex.MatchString(parsed.ContainerName) || strings.Contains(parsed.ContainerName, "..")) {
+		return nil, fmt.Errorf("invalid container or project name %q: only alphanumeric, '.', '_', '-' allowed", parsed.ContainerName)
+	}
+
 	if err := s.checkContainerNameAvailable(parsed.ContainerName); err != nil {
 		return nil, err
 	}
@@ -278,12 +285,30 @@ func (s *DockerRunService) executeAsCompose(jobID int, parsed *ParsedDockerRun, 
 	if fi, err := os.Stat("/opt/projects"); err == nil && fi.IsDir() {
 		baseDir = "/opt/projects"
 	}
-	projDir := filepath.Join(baseDir, parsed.ContainerName)
-	if err := os.MkdirAll(projDir, 0755); err != nil {
+	if !safeStackNameRegex.MatchString(parsed.ContainerName) || strings.Contains(parsed.ContainerName, "..") {
+		err := fmt.Errorf("invalid stack name %q", parsed.ContainerName)
+		s.appendLine(jobID, "[ERROR] "+err.Error())
+		s.markDone(jobID, 1, err.Error())
+		return
+	}
+	if err := os.MkdirAll(baseDir, 0755); err != nil {
+		s.appendLine(jobID, "[ERROR] Failed to prepare projects directory: "+err.Error())
+		s.markDone(jobID, 1, err.Error())
+		return
+	}
+	baseRoot, err := os.OpenRoot(baseDir)
+	if err != nil {
+		s.appendLine(jobID, "[ERROR] Failed to open projects root: "+err.Error())
+		s.markDone(jobID, 1, err.Error())
+		return
+	}
+	defer baseRoot.Close()
+	if err := baseRoot.MkdirAll(parsed.ContainerName, 0755); err != nil {
 		s.appendLine(jobID, "[ERROR] Failed to create project directory: "+err.Error())
 		s.markDone(jobID, 1, err.Error())
 		return
 	}
+	projDir := filepath.Join(baseDir, parsed.ContainerName)
 
 	// Pre-create host directories for bind mounts and pre-create named volumes
 	for _, vol := range parsed.Volumes {
@@ -299,8 +324,15 @@ func (s *DockerRunService) executeAsCompose(jobID int, parsed *ParsedDockerRun, 
 	}
 
 	composeContent := parsed.GenerateComposeYAML()
+	projRoot, err := baseRoot.OpenRoot(parsed.ContainerName)
+	if err != nil {
+		s.appendLine(jobID, "[ERROR] Failed to open project directory: "+err.Error())
+		s.markDone(jobID, 1, err.Error())
+		return
+	}
+	defer projRoot.Close()
 	composePath := filepath.Join(projDir, "docker-compose.yml")
-	if err := os.WriteFile(composePath, []byte(composeContent), 0644); err != nil {
+	if err := projRoot.WriteFile("docker-compose.yml", []byte(composeContent), 0644); err != nil {
 		s.appendLine(jobID, "[ERROR] Failed to write docker-compose.yml: "+err.Error())
 		s.markDone(jobID, 1, err.Error())
 		return

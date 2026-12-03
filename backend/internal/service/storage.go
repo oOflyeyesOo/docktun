@@ -179,39 +179,38 @@ func (s *StorageService) GetOverview() (*StorageOverview, error) {
 	overview.ReclaimableBytes = totalReclaimBytes
 	overview.ReclaimableStr = formatBytes(totalReclaimBytes)
 
-	// 3. Counts from Volume & Image scans
+	// 3. DockTun Local Storage Footprint (always compute even if a Docker scan fails)
+	overview.DockTunStorage = s.getDockTunStorage()
+
+	// 4. Counts from Volume & Image scans (degrade gracefully if any scan times out)
 	scans.Wait()
-	if volErr != nil {
-		return nil, fmt.Errorf("load storage volumes: %w", volErr)
-	}
-	if imgErr != nil {
-		return nil, fmt.Errorf("load storage images: %w", imgErr)
-	}
-	if containerErr != nil {
-		return nil, fmt.Errorf("load container storage: %w", containerErr)
-	}
-
-	overview.Counts.TotalVolumes = len(vols)
-	for _, v := range vols {
-		if !v.InUse {
-			overview.Counts.DanglingVolumes++
+	if volErr == nil {
+		overview.Counts.TotalVolumes = len(vols)
+		for _, v := range vols {
+			if !v.InUse {
+				overview.Counts.DanglingVolumes++
+			}
 		}
 	}
 
-	overview.Counts.TotalImages = len(imgs)
-	for _, img := range imgs {
-		if !img.InUse {
-			overview.Counts.UnusedImages++
-		}
-		if img.IsDangling {
-			overview.Counts.DanglingImages++
+	if imgErr == nil {
+		overview.Counts.TotalImages = len(imgs)
+		for _, img := range imgs {
+			if !img.InUse {
+				overview.Counts.UnusedImages++
+			}
+			if img.IsDangling {
+				overview.Counts.DanglingImages++
+			}
 		}
 	}
 
-	overview.Counts.TotalContainers = len(containers)
-	for _, c := range containers {
-		if strings.ToLower(c.State) != "running" {
-			overview.Counts.StoppedContainers++
+	if containerErr == nil {
+		overview.Counts.TotalContainers = len(containers)
+		for _, c := range containers {
+			if strings.ToLower(c.State) != "running" {
+				overview.Counts.StoppedContainers++
+			}
 		}
 	}
 
@@ -221,8 +220,9 @@ func (s *StorageService) GetOverview() (*StorageOverview, error) {
 		}
 	}
 
-	// 4. DockTun Local Storage Footprint
-	overview.DockTunStorage = s.getDockTunStorage()
+	if volErr != nil && imgErr != nil && containerErr != nil {
+		return overview, fmt.Errorf("docker storage scans failed: volumes=%v, images=%v, containers=%v", volErr, imgErr, containerErr)
+	}
 
 	return overview, nil
 }
@@ -289,7 +289,7 @@ func (s *StorageService) getHostDisk() DiskSpace {
 }
 
 func (s *StorageService) getDockerDF() ([]DockerDFItem, int64) {
-	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
 
 	cmd := exec.CommandContext(ctx, "docker", "system", "df", "--format", "{{json .}}")
@@ -428,10 +428,19 @@ func (s *StorageService) ListVolumes() ([]VolumeItem, error) {
 }
 
 func (s *StorageService) scanListVolumes() ([]VolumeItem, error) {
+	// 1. List volumes first with an isolated timeout so slow df scans never break volume listing
+	lsCtx, lsCancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer lsCancel()
+	lsCmd := exec.CommandContext(lsCtx, "docker", "volume", "ls", "--format", "{{json .}}")
+	out, err := lsCmd.Output()
+	if err != nil {
+		return nil, fmt.Errorf("docker volume ls failed: %w", err)
+	}
+
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 
-	// 1. Build map of volume -> containers and detect dangling volumes
+	// 2. Build map of volume -> containers and detect dangling volumes
 	volToContainers := make(map[string][]string)
 	danglingVols := make(map[string]bool)
 
@@ -470,18 +479,13 @@ func (s *StorageService) scanListVolumes() ([]VolumeItem, error) {
 		}
 	}
 
-	// 2. Volume sizes from docker system df -v
+	// 3. Volume sizes from docker system df -v with its own generous timeout
 	volSizes := make(map[string]string)
-	dfCmd := exec.CommandContext(ctx, "docker", "system", "df", "-v", "--format", "{{json .}}")
+	dfCtx, dfCancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer dfCancel()
+	dfCmd := exec.CommandContext(dfCtx, "docker", "system", "df", "-v", "--format", "{{json .}}")
 	if dfOut, err := dfCmd.Output(); err == nil {
 		volSizes = parseVolumeSizes(dfOut)
-	}
-
-	// 3. List volumes
-	lsCmd := exec.CommandContext(ctx, "docker", "volume", "ls", "--format", "{{json .}}")
-	out, err := lsCmd.Output()
-	if err != nil {
-		return nil, fmt.Errorf("docker volume ls failed: %w", err)
 	}
 
 	hexRegex := regexp.MustCompile(`^[0-9a-fA-F]{64}$`)
@@ -537,8 +541,8 @@ func (s *StorageService) scanListVolumes() ([]VolumeItem, error) {
 
 func (s *StorageService) DeleteVolume(name string) (string, error) {
 	name = strings.TrimSpace(name)
-	if name == "" {
-		return "", fmt.Errorf("volume name required")
+	if name == "" || strings.HasPrefix(name, "-") {
+		return "", fmt.Errorf("valid volume name required")
 	}
 
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
@@ -657,8 +661,8 @@ func (s *StorageService) scanListImages() ([]ImageItem, error) {
 
 func (s *StorageService) DeleteImage(id string, force bool) (string, error) {
 	id = strings.TrimSpace(id)
-	if id == "" {
-		return "", fmt.Errorf("image ID required")
+	if id == "" || strings.HasPrefix(id, "-") {
+		return "", fmt.Errorf("valid image ID required")
 	}
 
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)

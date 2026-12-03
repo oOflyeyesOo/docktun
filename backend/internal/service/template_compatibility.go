@@ -299,6 +299,8 @@ func checkTemplateCompatibility(ctx context.Context, document map[string]any, ow
 						platform += "/" + local.Variant
 					}
 					checked = imageResult{platforms: []string{platform}, user: local.Config.User}
+				} else if strings.HasPrefix(strings.TrimSpace(image), "-") {
+					checked.failure = "Invalid image reference: " + image
 				} else {
 					remoteCtx, cancel := context.WithTimeout(ctx, 20*time.Second)
 					cmd := exec.CommandContext(remoteCtx, "docker", "manifest", "inspect", "--verbose", image)

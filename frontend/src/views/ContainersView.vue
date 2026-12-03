@@ -1135,7 +1135,7 @@ async function confirmDeleteStack() {
     })
     showDeleteStackModal.value = null
     if (selectedContainer.value && selectedContainer.value.project_id === projectId) {
-      selectedContainer.value = null
+      closeContainerModal()
     }
     await fetchContainers()
   } catch (err: any) {
@@ -1210,10 +1210,12 @@ function checkRouteParams() {
     }
   }
 
-  // Support opening stack directly via ?project=<id> or ?id=<project_id>
-  const targetProjectId = route.query.project || (route.query.id && !containers.value.some((c) => c.id === (route.query.id as string)) ? route.query.id : null)
+  // Support opening stack directly via ?project=<id> or strictly numeric ?id=<project_id>
+  const rawId = route.query.id as string | undefined
+  const numericOnlyId = rawId && /^\d+$/.test(rawId) && !containers.value.some((c) => c.id === rawId) ? rawId : null
+  const targetProjectId = route.query.project || numericOnlyId
   if (targetProjectId) {
-    const pId = parseInt(targetProjectId as string, 10)
+    const pId = Number(targetProjectId)
     if (!isNaN(pId)) {
       const pTarget = containers.value.find((c) => c.project_id === pId)
       if (pTarget) {
@@ -1226,7 +1228,7 @@ function checkRouteParams() {
     openLaunchModal()
   }
 
-  if (route.query.filter && ['all', 'running', 'stopped', 'local', 'public', 'private', 'updates'].includes(route.query.filter as string)) {
+  if (route.query.filter && ['all', 'running', 'stopped', 'local', 'public', 'private', 'exposed', 'updates', 'inactive'].includes(route.query.filter as string)) {
     filter.value = route.query.filter as any
   }
   if (route.query.search) {

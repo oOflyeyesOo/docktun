@@ -72,7 +72,7 @@ func (h *CloudflareHandler) SaveSettings(w http.ResponseWriter, r *http.Request)
 	}
 
 	if err := h.cfAPI.SaveCredentials(token, req.AccountID, req.ZoneID); err != nil {
-		http.Error(w, `{"error":"`+err.Error()+`"}`, http.StatusInternalServerError)
+		jsonError(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
 
@@ -91,7 +91,7 @@ func (h *CloudflareHandler) SyncAllRoutes(w http.ResponseWriter, r *http.Request
 
 	rawYaml, err := h.cfAPI.ActiveConfig(h.configMgr)
 	if err != nil {
-		http.Error(w, `{"error":"failed to read config: `+err.Error()+`"}`, http.StatusInternalServerError)
+		jsonError(w, "failed to read config: "+err.Error(), http.StatusInternalServerError)
 		return
 	}
 
@@ -173,7 +173,7 @@ func (h *CloudflareHandler) CheckDNS(w http.ResponseWriter, r *http.Request) {
 
 	check, err := h.cfAPI.CheckDNSRecord(hostname, doc.Tunnel)
 	if err != nil {
-		http.Error(w, `{"error":"`+err.Error()+`"}`, http.StatusInternalServerError)
+		jsonError(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
 
@@ -202,7 +202,7 @@ func (h *CloudflareHandler) ReplaceDNS(w http.ResponseWriter, r *http.Request) {
 
 	res, err := h.cfAPI.ForceReplaceDNSRecord(req.Hostname, doc.Tunnel)
 	if err != nil {
-		http.Error(w, `{"error":"`+err.Error()+`"}`, http.StatusInternalServerError)
+		jsonError(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
 
@@ -214,7 +214,10 @@ func (h *CloudflareHandler) CreateWildcard(w http.ResponseWriter, r *http.Reques
 	var req struct {
 		Domain string `json:"domain"`
 	}
-	_ = json.NewDecoder(r.Body).Decode(&req)
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		jsonError(w, "invalid request body", http.StatusBadRequest)
+		return
+	}
 
 	rawYaml, err := h.cfAPI.ActiveConfig(h.configMgr)
 	if err != nil {
@@ -238,7 +241,7 @@ func (h *CloudflareHandler) CreateWildcard(w http.ResponseWriter, r *http.Reques
 	}
 
 	if err := h.cfAPI.CreateWildcardRoute(domain, doc.Tunnel); err != nil {
-		http.Error(w, `{"error":"`+err.Error()+`"}`, http.StatusInternalServerError)
+		jsonError(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
 

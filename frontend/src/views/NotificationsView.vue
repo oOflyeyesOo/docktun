@@ -73,7 +73,7 @@ const channelOptions = [
     name: 'Telegram',
     desc: 'Instant direct messages via Telegram Bot API',
     color: 'hover:border-sky-500 hover:bg-sky-950/20',
-    selectedBorder: 'border-sky-500 bg-sky-950/30 text-sky-300',
+    selectedBorder: 'border-sky-500 bg-sky-50 text-sky-800',
     placeholder: 'Bot Token & Chat ID',
   },
   {
@@ -469,7 +469,7 @@ load()
         <button
           type="button"
           @click="testAlert"
-          :disabled="testing || (!form.webhook_url && !form.telegram_bot_token)"
+          :disabled="testing || (form.type === 'telegram' ? (!form.telegram_bot_token?.trim() || !form.telegram_chat_id?.trim()) : !form.webhook_url?.trim())"
           class="cyber-btn-secondary flex items-center gap-1.5 text-xs py-2 px-4 text-cyan-700 disabled:opacity-40"
           title="Send a sample notification right now to test the connection"
         >

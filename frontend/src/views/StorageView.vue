@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { useClipboardFeedback } from '../composables/useClipboardFeedback'
-import { ref, computed, onMounted } from 'vue'
+import { ref, computed, onMounted, onUnmounted } from 'vue'
 import { useRoute } from 'vue-router'
 import {
   HardDrive,
@@ -189,10 +189,14 @@ const copiedKey = ref('')
 // Vacuum State
 const vacuumLoading = ref(false)
 const vacuumMessage = ref<string | null>(null)
+const systemPruning = ref(false)
+const overviewError = ref('')
 
 // Feedback message
 const toastMessage = ref<{ type: 'success' | 'error' | 'info'; text: string } | null>(null)
 let toastTimer: any = null
+let refreshTimer: any = null
+let dirRequestSeq = 0
 
 function showToast(text: string, type: 'success' | 'error' | 'info' = 'success') {
   if (toastTimer) clearTimeout(toastTimer)
@@ -211,9 +215,11 @@ function copyText(key: string, val: string) {
 // API DATA FETCHING
 // ---------------------------------------------------------------------------
 async function fetchOverview() {
+  overviewError.value = ''
   try {
     overview.value = await apiFetch('/api/storage/overview')
   } catch (e: any) {
+    overviewError.value = e.message || 'Failed to load storage overview'
     console.error('Failed to load storage overview', e)
   }
 }
@@ -262,6 +268,10 @@ async function fetchTargets() {
 }
 
 async function refreshAll() {
+  if (refreshTimer) {
+    clearTimeout(refreshTimer)
+    refreshTimer = null
+  }
   refreshing.value = true
   await Promise.all([
     fetchOverview(),
@@ -274,7 +284,10 @@ async function refreshAll() {
   if (selectedTarget.value) {
     await loadDirectory(currentPath.value)
   }
-  setTimeout(() => (refreshing.value = false), 300)
+  refreshTimer = setTimeout(() => {
+    refreshing.value = false
+    refreshTimer = null
+  }, 300)
 }
 
 // ---------------------------------------------------------------------------
@@ -288,20 +301,28 @@ async function selectTarget(target: any) {
 
 async function loadDirectory(path: string) {
   if (!selectedTarget.value) return
+  const reqId = ++dirRequestSeq
+  const targetType = selectedTarget.value.type
+  const targetId = selectedTarget.value.id
   filesLoading.value = true
   currentPath.value = path
   try {
     const params = new URLSearchParams({
-      target_type: selectedTarget.value.type,
-      target_id: selectedTarget.value.id,
+      target_type: targetType,
+      target_id: targetId,
       path: path
     })
-    filesList.value = await apiFetch<any[]>(`/api/storage/files/list?${params}`)
+    const list = await apiFetch<any[]>(`/api/storage/files/list?${params}`)
+    if (reqId !== dirRequestSeq) return
+    filesList.value = list
   } catch (e: any) {
+    if (reqId !== dirRequestSeq) return
     showToast(e.message || 'Failed to list directory', 'error')
     filesList.value = []
   } finally {
-    filesLoading.value = false
+    if (reqId === dirRequestSeq) {
+      filesLoading.value = false
+    }
   }
 }
 
@@ -859,6 +880,7 @@ async function runBatchReclaimInternal() {
     reclaimResults.value = ['Error during reclaim: ' + e.message]
     showToast(e.message || 'Reclaim failed', 'error')
   } finally {
+    reclaimLoading.value = false
   }
 }
 
@@ -914,6 +936,11 @@ onMounted(async () => {
   loading.value = true
   await refreshAll()
   loading.value = false
+})
+
+onUnmounted(() => {
+  if (toastTimer) clearTimeout(toastTimer)
+  if (refreshTimer) clearTimeout(refreshTimer)
 })
 </script>
 
@@ -1253,7 +1280,8 @@ onMounted(async () => {
               <div class="flex items-center gap-2 flex-wrap">
                 <button
                   @click="newItemIsDir = false; newItemName = ''; showNewItemModal = true"
-                  class="cyber-btn-secondary !py-1.5 !px-2.5 text-xs flex items-center gap-1.5 text-slate-800"
+                  :disabled="!selectedTarget"
+                  class="cyber-btn-secondary !py-1.5 !px-2.5 text-xs flex items-center gap-1.5 text-slate-800 disabled:opacity-40"
                   title="Create new file in current directory"
                 >
                   <FilePlus class="h-3.5 w-3.5 text-indigo-600" />
@@ -1262,7 +1290,8 @@ onMounted(async () => {
 
                 <button
                   @click="newItemIsDir = true; newItemName = ''; showNewItemModal = true"
-                  class="cyber-btn-secondary !py-1.5 !px-2.5 text-xs flex items-center gap-1.5 text-slate-800"
+                  :disabled="!selectedTarget"
+                  class="cyber-btn-secondary !py-1.5 !px-2.5 text-xs flex items-center gap-1.5 text-slate-800 disabled:opacity-40"
                   title="Create new folder in current directory"
                 >
                   <FolderPlus class="h-3.5 w-3.5 text-amber-600" />
@@ -1271,7 +1300,8 @@ onMounted(async () => {
 
                 <button
                   @click="openUploadModal"
-                  class="cyber-btn-secondary !py-1.5 !px-2.5 text-xs flex items-center gap-1.5 text-cyan-700"
+                  :disabled="!selectedTarget"
+                  class="cyber-btn-secondary !py-1.5 !px-2.5 text-xs flex items-center gap-1.5 text-cyan-700 disabled:opacity-40"
                   title="Upload a file to this directory"
                 >
                   <Upload class="h-3.5 w-3.5" />
@@ -1868,6 +1898,12 @@ onMounted(async () => {
           </div>
 
           <div class="space-y-2">
+            <div v-if="overviewError" class="p-3 rounded-lg border border-rose-200 bg-rose-50 text-xs text-rose-700">
+              {{ overviewError }}
+            </div>
+            <div v-else-if="!(overview?.docker_df || []).length" class="p-4 rounded-lg border border-dashed border-slate-200 bg-slate-50/70 text-center text-xs text-slate-500">
+              {{ refreshing || loading ? 'Loading Docker disk usage metrics…' : 'Docker disk usage breakdown unavailable. Click Refresh to retry.' }}
+            </div>
             <div
               v-for="df in (overview?.docker_df || [])"
               :key="df.type"
@@ -1963,17 +1999,17 @@ onMounted(async () => {
           <div class="space-y-2.5 text-xs font-mono">
             <div class="flex items-center justify-between p-2.5 rounded-lg bg-slate-50 border border-slate-200">
               <span class="text-slate-600">Database File Path:</span>
-              <span class="text-slate-800 truncate max-w-xs">{{ overview?.docktun_storage?.db_path }}</span>
+              <span class="text-slate-800 truncate max-w-xs">{{ overview?.docktun_storage?.db_path || '—' }}</span>
             </div>
 
             <div class="flex items-center justify-between p-2.5 rounded-lg bg-slate-50 border border-slate-200">
               <span class="text-slate-600">Database Size on Disk:</span>
-              <span class="text-emerald-600 font-bold">{{ overview?.docktun_storage?.db_size_str }}</span>
+              <span class="text-emerald-600 font-bold">{{ overview?.docktun_storage?.db_size_str || '—' }}</span>
             </div>
 
             <div class="flex items-center justify-between p-2.5 rounded-lg bg-slate-50 border border-slate-200">
               <span class="text-slate-600">Audit Trail Records:</span>
-              <span class="text-indigo-600 font-bold">{{ overview?.docktun_storage?.audit_count }} records</span>
+              <span class="text-indigo-600 font-bold">{{ overview?.docktun_storage?.audit_count ?? '—' }} records</span>
             </div>
           </div>
 
@@ -2499,7 +2535,7 @@ onMounted(async () => {
                 </span>
                 <span class="text-[10px] font-mono text-amber-700 font-semibold">{{ reclaimPreview?.volumes_reclaimable || '0 B' }} ({{ reclaimPreview?.dangling_volumes_count || 0 }} volumes)</span>
               </div>
-              <span class="text-amber-200/80 text-[11px] block mt-0.5">
+              <span class="text-amber-800 text-[11px] block mt-0.5">
                 Permanently deletes unattached volumes. If you have databases or Nextcloud data in unmounted volumes, that data will be lost!
               </span>
             </div>

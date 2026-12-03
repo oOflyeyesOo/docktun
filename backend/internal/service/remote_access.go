@@ -660,18 +660,33 @@ func (s *RemoteAccessService) WireguardAddPeer(name, allowedIPsMode string) (*Wi
 	}
 
 	if privKey == "" || pubKey == "" {
-		// Fallback placeholder
-		privKey = base64.StdEncoding.EncodeToString([]byte(fmt.Sprintf("priv-%d", time.Now().UnixNano())))
-		pubKey = base64.StdEncoding.EncodeToString([]byte(fmt.Sprintf("pub-%d", time.Now().UnixNano())))
+		return nil, fmt.Errorf("WireGuard container must be running to generate cryptographic peer keys")
 	}
 
-	// 2. Determine client IP in 10.13.13.X
+	// 2. Determine next free client IP in 10.13.13.2-254
 	currentPeers, _ := s.GetWireguardStatus()
-	nextIP := 2
+	usedIPs := make(map[string]bool)
 	if currentPeers != nil {
-		nextIP = len(currentPeers.Peers) + 2
+		for _, p := range currentPeers.Peers {
+			for _, ipPart := range strings.Split(p.AllowedIPs, ",") {
+				ipOnly := strings.TrimSpace(strings.Split(strings.TrimSpace(ipPart), "/")[0])
+				if ipOnly != "" {
+					usedIPs[ipOnly] = true
+				}
+			}
+		}
 	}
-	clientIP := fmt.Sprintf("10.13.13.%d/32", nextIP)
+	clientIP := ""
+	for hostOctet := 2; hostOctet <= 254; hostOctet++ {
+		candidate := fmt.Sprintf("10.13.13.%d", hostOctet)
+		if !usedIPs[candidate] {
+			clientIP = candidate + "/32"
+			break
+		}
+	}
+	if clientIP == "" {
+		return nil, fmt.Errorf("no free IP addresses available in WireGuard subnet 10.13.13.0/24")
+	}
 
 	// 3. Determine AllowedIPs (split tunnel with containers or full tunnel)
 	allowedIPs := "10.13.13.0/24, 172.17.0.0/16, 172.18.0.0/16"
@@ -703,17 +718,20 @@ PersistentKeepalive = 25
 `, privKey, clientIP, serverPubKey, serverPort, allowedIPs)
 
 	confFile := filepath.Join(peerDir, cleanName+".conf")
-	_ = os.WriteFile(confFile, []byte(confContent), 0644)
+	_ = os.WriteFile(confFile, []byte(confContent), 0600)
+	_ = os.WriteFile(filepath.Join(peerDir, "publickey-"+cleanName), []byte(pubKey+"\n"), 0600)
 
 	// 4. Live add to running container
 	if s.isContainerRunning("docktun-wireguard") {
 		_ = exec.Command("docker", "exec", "docktun-wireguard", "wg", "set", "wg0", "peer", pubKey, "allowed-ips", clientIP).Run()
 	}
 
-	// 5. Generate QR Code image if possible
+	// 5. Generate QR Code image if possible (pass config via stdin so secrets never appear in argv)
 	pngFile := filepath.Join(peerDir, cleanName+".png")
 	if s.isContainerRunning("docktun-wireguard") {
-		_ = exec.Command("docker", "exec", "-i", "docktun-wireguard", "qrencode", "-t", "png", "-o", fmt.Sprintf("/config/%s/%s.png", cleanName, cleanName), confContent).Run()
+		qrCmd := exec.Command("docker", "exec", "-i", "docktun-wireguard", "qrencode", "-t", "png", "-r", "-", "-o", fmt.Sprintf("/config/%s/%s.png", cleanName, cleanName))
+		qrCmd.Stdin = strings.NewReader(confContent)
+		_ = qrCmd.Run()
 	}
 
 	detail := &WireguardPeerDetail{
@@ -737,6 +755,12 @@ func (s *RemoteAccessService) WireguardDeletePeer(name string) error {
 	}
 
 	peerDir := filepath.Join(s.dataDir, "wireguard", cleanName)
+	if pubBytes, err := os.ReadFile(filepath.Join(peerDir, "publickey-"+cleanName)); err == nil {
+		pubKey := strings.TrimSpace(string(pubBytes))
+		if pubKey != "" && s.isContainerRunning("docktun-wireguard") {
+			_ = exec.Command("docker", "exec", "docktun-wireguard", "wg", "set", "wg0", "peer", pubKey, "remove").Run()
+		}
+	}
 	_ = os.RemoveAll(peerDir)
 	return nil
 }

@@ -345,25 +345,35 @@ func (s *DisasterRecoveryService) RestoreBackup(r io.Reader) error {
 	manifestPath := filepath.Join(stageDir, "manifest.json")
 	if raw, err := os.ReadFile(manifestPath); err == nil {
 		var manifest DisasterRecoveryManifest
-		if err := json.Unmarshal(raw, &manifest); err == nil && len(manifest.Files) > 0 {
-			for _, item := range manifest.Files {
-				fPath := filepath.Join(stageDir, filepath.FromSlash(item.Path))
-				fi, err := os.Stat(fPath)
-				if err != nil {
-					return fmt.Errorf("archive missing file declared in manifest: %s", item.Path)
-				}
-				if fi.Size() != item.Size {
-					return fmt.Errorf("archive file size mismatch for %s", item.Path)
-				}
-				hash, err := fileSHA256(fPath)
-				if err != nil {
-					return fmt.Errorf("hash verified file %s: %w", item.Path, err)
-				}
-				if hash != item.SHA256 {
-					return fmt.Errorf("archive file checksum mismatch for %s", item.Path)
-				}
+		if err := json.Unmarshal(raw, &manifest); err != nil {
+			return fmt.Errorf("invalid archive manifest: %w", err)
+		}
+		if len(manifest.Files) == 0 {
+			return fmt.Errorf("archive manifest declares no files")
+		}
+		for _, item := range manifest.Files {
+			relPath := filepath.FromSlash(item.Path)
+			if !filepath.IsLocal(relPath) {
+				return fmt.Errorf("archive manifest contains unsafe file path: %s", item.Path)
+			}
+			fPath := filepath.Join(stageDir, relPath)
+			fi, err := os.Stat(fPath)
+			if err != nil {
+				return fmt.Errorf("archive missing file declared in manifest: %s", item.Path)
+			}
+			if fi.Size() != item.Size {
+				return fmt.Errorf("archive file size mismatch for %s", item.Path)
+			}
+			hash, err := fileSHA256(fPath)
+			if err != nil {
+				return fmt.Errorf("hash verified file %s: %w", item.Path, err)
+			}
+			if hash != item.SHA256 {
+				return fmt.Errorf("archive file checksum mismatch for %s", item.Path)
 			}
 		}
+	} else if !os.IsNotExist(err) {
+		return fmt.Errorf("read archive manifest: %w", err)
 	}
 
 	// Locate database file

@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { ref, computed } from 'vue'
 import { Code2, Copy, Check, Search, Download } from 'lucide-vue-next'
+import { useClipboardFeedback } from '../../../../composables/useClipboardFeedback'
 
 const props = defineProps<{
   container: any
@@ -25,16 +26,10 @@ const filteredLines = computed(() => {
   return lines.filter((l) => l.toLowerCase().includes(q))
 })
 
-async function copyJson() {
-  try {
-    await navigator.clipboard.writeText(formattedJson.value)
-    copied.value = true
-    setTimeout(() => {
-      copied.value = false
-    }, 2000)
-  } catch (err) {
-    console.error('Failed to copy JSON:', err)
-  }
+const inspectClipboard = useClipboardFeedback<string>(key => { copied.value = Boolean(key) })
+
+function copyJson() {
+  return inspectClipboard.copy('json', formattedJson.value)
 }
 
 function downloadJson() {

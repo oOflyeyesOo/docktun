@@ -1035,7 +1035,7 @@ func (s *CloudflareAPI) DeleteZeroTrustAccess(appID string) error {
 		return err
 	}
 
-	deleteURL := fmt.Sprintf("%s/%s", baseURL, appID)
+	deleteURL := fmt.Sprintf("%s/%s", baseURL, url.PathEscape(appID))
 	req, err := http.NewRequest("DELETE", deleteURL, nil)
 	if err != nil {
 		return err
@@ -1047,9 +1047,7 @@ func (s *CloudflareAPI) DeleteZeroTrustAccess(appID string) error {
 	if err != nil {
 		return fmt.Errorf("delete access app: %w", err)
 	}
-	defer resp.Body.Close()
-
-	return nil
+	return confirmAccessMutation(resp)
 }
 
 func confirmAccessMutation(response *http.Response) error {

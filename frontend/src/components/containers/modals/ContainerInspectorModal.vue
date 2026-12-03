@@ -211,6 +211,7 @@ watch(() => props.container, () => {
 
 async function applyResourceLimits() {
   if (!props.container) return
+  const targetId = props.container.id
   resourcesSaving.value = true
   if (resourcesMsgTimer) clearTimeout(resourcesMsgTimer)
   resourcesMsg.value = null
@@ -224,7 +225,7 @@ async function applyResourceLimits() {
   else if (resourceDraft.value.memory_mode === 'custom') memBytes = Math.max(4, resourceDraft.value.memory_custom_mb) * 1024 * 1024
 
   try {
-    const res: any = await apiFetch(`/api/docker/containers/${props.container.id}/resources`, {
+    const res: any = await apiFetch(`/api/docker/containers/${targetId}/resources`, {
       method: 'POST',
       body: JSON.stringify({
         cpus: Number(resourceDraft.value.cpus) || 0,
@@ -233,11 +234,10 @@ async function applyResourceLimits() {
       })
     })
 
-    if (props.container) {
-      if (res.resources) {
-        props.container.resources = res.resources
-        props.container.restart_policy = res.resources.restart_policy
-      }
+    if (props.container?.id !== targetId) return
+    if (res.resources) {
+      props.container.resources = res.resources
+      props.container.restart_policy = res.resources.restart_policy
     }
     resourcesMsg.value = {
       type: 'success',
@@ -245,15 +245,20 @@ async function applyResourceLimits() {
     }
     emit('refresh-containers')
   } catch (err: any) {
+    if (props.container?.id !== targetId) return
     resourcesMsg.value = {
       type: 'error',
       text: err.message || 'Failed to update resource limits'
     }
   } finally {
-    resourcesSaving.value = false
-    resourcesMsgTimer = setTimeout(() => {
-      resourcesMsg.value = null
-    }, 5000)
+    if (props.container?.id === targetId) {
+      resourcesSaving.value = false
+      resourcesMsgTimer = setTimeout(() => {
+        resourcesMsg.value = null
+      }, 5000)
+    } else {
+      resourcesSaving.value = false
+    }
   }
 }
 
@@ -288,6 +293,7 @@ onMounted(() => {
 
 onUnmounted(() => {
   window.removeEventListener('keydown', onKeyDown)
+  if (resourcesMsgTimer) clearTimeout(resourcesMsgTimer)
 })
 
 function selectTab(tab: 'overview' | 'access' | 'compose' | 'env' | 'files' | 'logs' | 'exec' | 'inspect') {

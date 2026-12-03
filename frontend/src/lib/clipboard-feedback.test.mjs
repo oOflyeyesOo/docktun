@@ -62,6 +62,51 @@ test('a missing browser clipboard API is handled by the default writer', async (
   }
 })
 
+test('a missing browser clipboard API falls back to document.execCommand copy when available', async () => {
+  const originalNav = Object.getOwnPropertyDescriptor(globalThis, 'navigator')
+  const originalDoc = Object.getOwnPropertyDescriptor(globalThis, 'document')
+  try {
+    Object.defineProperty(globalThis, 'navigator', { value: {}, configurable: true })
+    let copiedText = ''
+    let removed = false
+    const fakeEl = {
+      value: '',
+      style: {},
+      setAttribute() {},
+      focus() {},
+      select() {},
+      setSelectionRange() {},
+      remove() { removed = true },
+    }
+    Object.defineProperty(globalThis, 'document', {
+      value: {
+        body: { appendChild(el) { fakeEl._el = el } },
+        createElement() { return fakeEl },
+        execCommand(cmd) {
+          if (cmd === 'copy') {
+            copiedText = fakeEl.value
+            return true
+          }
+          return false
+        },
+      },
+      configurable: true,
+    })
+    const changes = [], errors = []
+    const feedback = createClipboardFeedback({ onChange: value => changes.push(value), onError: message => errors.push(message), schedule: () => 1, cancel: () => {} })
+    assert.equal(await feedback.copy('remedy', 'chown -R 100000:100000 /opt/app'), true)
+    assert.equal(copiedText, 'chown -R 100000:100000 /opt/app')
+    assert.equal(removed, true)
+    assert.deepEqual(changes, [null, 'remedy'])
+    assert.deepEqual(errors, [])
+  } finally {
+    if (originalNav) Object.defineProperty(globalThis, 'navigator', originalNav)
+    else delete globalThis.navigator
+    if (originalDoc) Object.defineProperty(globalThis, 'document', originalDoc)
+    else delete globalThis.document
+  }
+})
+
 test('older completion or failure cannot replace a newer copy result', async () => {
   for (const failOlder of [false, true]) {
     const first = deferred(), second = deferred()

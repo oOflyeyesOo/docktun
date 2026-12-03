@@ -23,6 +23,7 @@ func (h *DisasterRecoveryHandler) Export(w http.ResponseWriter, r *http.Request)
 	filename := fmt.Sprintf("docktun-backup-%s.tar.gz", time.Now().UTC().Format("20060102-150405"))
 	w.Header().Set("Content-Type", "application/gzip")
 	w.Header().Set("Content-Disposition", fmt.Sprintf(`attachment; filename="%s"`, filename))
+	w.Header().Set("Cache-Control", "no-store")
 
 	if err := h.svc.ExportBackup(w); err != nil {
 		// If error occurs, header was set but body might fail.
@@ -37,6 +38,7 @@ func (h *DisasterRecoveryHandler) Export(w http.ResponseWriter, r *http.Request)
 
 // Restore receives a multipart archive upload, validates structure, and restores components.
 func (h *DisasterRecoveryHandler) Restore(w http.ResponseWriter, r *http.Request) {
+	r.Body = http.MaxBytesReader(w, r.Body, 512<<20)
 	if err := r.ParseMultipartForm(32 << 20); err != nil {
 		jsonError(w, "invalid multipart form: "+err.Error(), http.StatusBadRequest)
 		return

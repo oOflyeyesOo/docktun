@@ -114,13 +114,18 @@ async function fetchContainers() {
   }
 }
 
+let containerLogReqSeq = 0
+
 async function fetchContainerLogs() {
   if (selectedSource.value === 'cloudflared') return
+  const target = selectedSource.value
+  const reqSeq = ++containerLogReqSeq
   loadingContainerLogs.value = true
   try {
     const res = await apiFetch<{ logs: string }>(
-      `/api/docker/containers/${selectedSource.value}/logs?tail=300&timestamps=true`
+      `/api/docker/containers/${encodeURIComponent(target)}/logs?tail=300&timestamps=true`
     )
+    if (reqSeq !== containerLogReqSeq || selectedSource.value !== target) return
     containerLogText.value = res.logs || 'No logs recorded for this service container.'
     if (autoScroll.value) {
       nextTick(() => {
@@ -128,9 +133,12 @@ async function fetchContainerLogs() {
       })
     }
   } catch (e: any) {
+    if (reqSeq !== containerLogReqSeq) return
     containerLogText.value = 'Failed to load container logs: ' + e.message
   } finally {
-    loadingContainerLogs.value = false
+    if (reqSeq === containerLogReqSeq) {
+      loadingContainerLogs.value = false
+    }
   }
 }
 
@@ -141,10 +149,13 @@ watch(selectedSource, (newSource) => {
     containerPollTimer = null
   }
 
+  if (activeTab.value !== 'stream') return
+
   if (newSource === 'cloudflared') {
     connectWs()
   } else {
     if (ws) {
+      ws.onclose = null
       ws.close()
       ws = null
       wsStatus.value = 'STANDBY'
@@ -331,10 +342,27 @@ watch(activeTab, (tab) => {
   logsClipboard.reset()
   auditClipboard.reset()
   if (tab === 'stream') {
-    if (selectedSource.value === 'cloudflared' && (!ws || ws.readyState !== WebSocket.OPEN)) {
-      connectWs()
+    if (selectedSource.value === 'cloudflared') {
+      if (!ws || ws.readyState !== WebSocket.OPEN) connectWs()
+    } else {
+      fetchContainerLogs()
+      if (!containerPollTimer) containerPollTimer = setInterval(fetchContainerLogs, 3000)
     }
   } else if (tab === 'audit') {
+    if (containerPollTimer) {
+      clearInterval(containerPollTimer)
+      containerPollTimer = null
+    }
+    if (wsReconnectTimer) {
+      clearTimeout(wsReconnectTimer)
+      wsReconnectTimer = null
+    }
+    if (ws) {
+      ws.onclose = null
+      ws.close()
+      ws = null
+      wsStatus.value = 'STANDBY'
+    }
     fetchAudit()
   }
 })

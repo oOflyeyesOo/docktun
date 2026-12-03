@@ -174,6 +174,9 @@ func (d *StorageDoctor) Diagnose(ctx context.Context) *StorageDoctorReport {
 			key := chk.Path
 			if _, exists := remedyMap[key]; !exists {
 				desc := fmt.Sprintf("Fix permissions on %s (%s)", chk.Name, chk.Path)
+				if !chk.Exists {
+					desc = fmt.Sprintf("Create missing directory for %s (%s)", chk.Name, chk.Path)
+				}
 				remedyMap[key] = StorageDoctorRemedy{
 					Target:      chk.Path,
 					Command:     cmd,
@@ -325,11 +328,23 @@ func (d *StorageDoctor) inspectPath(category, name, targetPath string, isDir, is
 	fi, err := os.Stat(targetPath)
 	if err != nil {
 		if os.IsNotExist(err) {
+			if category == "project" || category == "mount" {
+				baseDir := filepath.Clean(ProjectsRoot())
+				cleanTarget := filepath.Clean(targetPath)
+				isUnderBase := baseDir != "" && (cleanTarget == baseDir || strings.HasPrefix(cleanTarget, baseDir+string(filepath.Separator)))
+				if !isUnderBase {
+					chk.Exists = false
+					chk.Status = "ok"
+					chk.Owner = "host"
+					chk.Message = "Host path is outside DockTun's container mounts (managed directly by the Docker daemon)."
+					return chk
+				}
+			}
 			chk.Exists = false
 			chk.Status = "warning"
 			chk.Message = "Target path does not exist on filesystem."
 			if isDir {
-				chk.Remediation = fmt.Sprintf("mkdir -p %s", targetPath)
+				chk.Remediation = fmt.Sprintf("mkdir -p %s", shellQuoteDoctorPath(targetPath))
 			}
 			return chk
 		}
@@ -340,6 +355,16 @@ func (d *StorageDoctor) inspectPath(category, name, targetPath string, isDir, is
 
 	chk.Exists = true
 	chk.Permissions = fi.Mode().String()
+
+	// Special files (sockets such as /var/run/docker.sock, FIFOs, devices) cannot be probed via normal file Read/Append
+	if !fi.Mode().IsDir() && !fi.Mode().IsRegular() {
+		chk.Readable = true
+		chk.Writable = true
+		chk.Owner = "special"
+		chk.Status = "ok"
+		chk.Message = "Special device/socket verified present."
+		return chk
+	}
 
 	// Extract UID/GID
 	uid, gid, hasSys := d.getOwnership(fi)
@@ -433,11 +458,19 @@ func (d *StorageDoctor) testWrite(targetPath string, isDir bool) (bool, error) {
 	return true, nil
 }
 
-func (d *StorageDoctor) suggestRemediation(targetPath string, isLXC, isNobody bool) string {
-	if isLXC || isNobody {
-		return fmt.Sprintf("chown -R 100000:100000 %s && chmod -R u+rwX,g+rwX %s", targetPath, targetPath)
+func shellQuoteDoctorPath(p string) string {
+	if !strings.ContainsAny(p, " \t'\"$&;|<>()\\`!*?") {
+		return p
 	}
-	return fmt.Sprintf("chmod -R u+rwX %s", targetPath)
+	return "'" + strings.ReplaceAll(p, "'", `'\''`) + "'"
+}
+
+func (d *StorageDoctor) suggestRemediation(targetPath string, isLXC, isNobody bool) string {
+	q := shellQuoteDoctorPath(targetPath)
+	if isLXC || isNobody {
+		return fmt.Sprintf("chown -R 100000:100000 %s && chmod -R u+rwX,g+rwX %s", q, q)
+	}
+	return fmt.Sprintf("chmod -R u+rwX %s", q)
 }
 
 // extractComposeBindMounts searches YAML for host directory bind mounts.
