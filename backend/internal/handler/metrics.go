@@ -10,6 +10,7 @@ import (
 	"os/exec"
 	"regexp"
 	"runtime"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -23,7 +24,7 @@ var (
 	reTunnelActiveStreams  = regexp.MustCompile(`cloudflared_tunnel_active_streams\s+(\d+)`)
 	reTunnelHAConnections  = regexp.MustCompile(`cloudflared_tunnel_ha_connections\s+(\d+)`)
 	reTunnelColoLocations = regexp.MustCompile(`cloudflared_tunnel_server_locations\{[^}]*location="([A-Za-z0-9_-]+)"[^}]*\}\s+1`)
-	reTunnelResponseByCode = regexp.MustCompile(`cloudflared_tunnel_response_by_code\{status_code="(\d+)"\}\s+(\d+)`)
+	reTunnelResponseByCode = regexp.MustCompile(`cloudflared_tunnel_response_by_code\{[^}]*status_code="(\d+)"[^}]*\}\s+(\d+)`)
 )
 
 type Metrics struct {
@@ -80,16 +81,22 @@ type metricsResponse struct {
 	// Host & System
 	Host HostMetrics `json:"host"`
 
+	// Docker availability
+	DockerAvailable bool   `json:"docker_available"`
+	DockerError     string `json:"docker_error,omitempty"`
+
 	// Containers
 	Containers []ContainerMetric `json:"containers"`
 
 	// Cloudflare Tunnel metrics
-	TotalRequests int64            `json:"total_requests"`
-	ActiveConns   int64            `json:"active_connections"`
-	HAConnections int64            `json:"ha_connections"`
-	ColoLocations []string         `json:"colo_locations"`
-	ResponseCodes map[string]int64 `json:"response_codes"`
-	Raw           string           `json:"raw,omitempty"`
+	TunnelRunning   bool             `json:"tunnel_running"`
+	TunnelAvailable bool             `json:"tunnel_available"`
+	TotalRequests   int64            `json:"total_requests"`
+	ActiveConns     int64            `json:"active_connections"`
+	HAConnections   int64            `json:"ha_connections"`
+	ColoLocations   []string         `json:"colo_locations"`
+	ResponseCodes   map[string]int64 `json:"response_codes"`
+	Raw             string           `json:"raw,omitempty"`
 }
 
 func (h *Metrics) Get(w http.ResponseWriter, r *http.Request) {
@@ -116,7 +123,11 @@ func (h *Metrics) Get(w http.ResponseWriter, r *http.Request) {
 
 	// Gather container metrics
 	if h.containers != nil {
-		if containers, err := h.containers.List(); err == nil {
+		containers, err := h.containers.List()
+		if err != nil {
+			resp.DockerError = err.Error()
+		} else {
+			resp.DockerAvailable = true
 			resp.Host.ContainersTotal = len(containers)
 			var totalContainerMem int64
 			var maxContainerLimit int64
@@ -203,6 +214,7 @@ func (h *Metrics) Get(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Metrics) readTunnelMetrics(ctx context.Context, running bool, resp *metricsResponse) {
+	resp.TunnelRunning = running
 	// A configured metrics URL does not mean the optional provider is enabled.
 	if running && h.cfg != nil && h.cfg.MetricsAddr != "" {
 		client := &http.Client{Timeout: 1200 * time.Millisecond}
@@ -218,6 +230,7 @@ func (h *Metrics) readTunnelMetrics(ctx context.Context, running bool, resp *met
 			}
 			body, _ := io.ReadAll(io.LimitReader(cfResp.Body, 2<<20))
 			raw := string(body)
+			resp.TunnelAvailable = true
 			resp.Raw = raw
 
 			if matches := reTunnelTotalRequests.FindStringSubmatch(raw); len(matches) > 1 {
@@ -241,6 +254,7 @@ func (h *Metrics) readTunnelMetrics(ctx context.Context, running bool, resp *met
 			for c := range coloSet {
 				resp.ColoLocations = append(resp.ColoLocations, c)
 			}
+			sort.Strings(resp.ColoLocations)
 
 			for _, line := range strings.Split(raw, "\n") {
 				if matches := reTunnelResponseByCode.FindStringSubmatch(line); len(matches) > 2 {
