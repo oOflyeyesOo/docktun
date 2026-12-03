@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { ref, reactive } from 'vue'
 import { useRouter } from 'vue-router'
-import { Lock, User, AlertCircle, ArrowRight, Loader2 } from 'lucide-vue-next'
+import { Lock, User, AlertCircle, ArrowRight, Loader2, Eye, EyeOff } from 'lucide-vue-next'
 import { useAuthStore } from '../stores/auth'
 import { useApi } from '../composables/useApi'
 
@@ -12,6 +12,8 @@ const { apiFetch } = useApi()
 const form = reactive({ username: '', password: '' })
 const error = ref('')
 const loading = ref(false)
+const showPassword = ref(false)
+
 async function handleLogin() {
   error.value = ''
   loading.value = true
@@ -21,7 +23,7 @@ async function handleLogin() {
       body: JSON.stringify(form),
     })
     authStore.setAuth(data.access_token, form.username, data.refresh_token)
-    router.push('/')
+    await router.push('/')
   } catch (e: any) {
     error.value = e.message || 'Invalid username or password'
   } finally {
@@ -37,20 +39,21 @@ async function handleLogin() {
     <div class="absolute -bottom-40 -right-40 w-96 h-96 bg-cyan-500/10 rounded-full blur-3xl pointer-events-none"></div>
 
     <div class="w-full max-w-md relative z-10">
-      <div class="rounded-2xl border border-slate-200/80 bg-white/70 p-7 sm:p-8 shadow-sm backdrop-blur-xl">
+      <div class="rounded-2xl border border-slate-200/80 bg-white/85 p-7 sm:p-8 shadow-sm backdrop-blur-xl">
         <!-- Logo & Title -->
         <div class="text-center mb-8">
           <div class="inline-flex items-center justify-center p-3 rounded-2xl bg-indigo-600/10 border border-indigo-500/20 mb-4 shadow-sm">
             <img src="/icon.png" alt="DockTun" class="w-10 h-10 object-contain" />
           </div>
-          <h1 class="text-3xl font-semibold tracking-tight text-slate-900">Welcome to DockTun</h1>
+          <h1 class="text-2xl sm:text-3xl font-semibold tracking-tight text-slate-900">Welcome to DockTun</h1>
           <p class="text-xs text-slate-600 mt-1.5">Your infrastructure, in one calm workspace.</p>
         </div>
 
         <!-- Error Notification -->
         <div
           v-if="error"
-          class="mb-6 p-3.5 rounded-xl border border-rose-500/30 bg-rose-500/10 text-rose-700 text-xs flex items-center gap-2.5 transition animate-shake"
+          role="alert"
+          class="mb-6 p-3.5 rounded-xl border border-rose-500/30 bg-rose-500/10 text-rose-700 text-xs flex items-center gap-2.5"
         >
           <AlertCircle class="w-4 h-4 shrink-0 text-rose-600" />
           <span>{{ error }}</span>
@@ -70,8 +73,9 @@ async function handleLogin() {
                 type="text"
                 autocomplete="username"
                 required
+                :disabled="loading"
                 placeholder="Enter username"
-                class="w-full pl-10 pr-3.5 py-2.5 bg-slate-50/80 border border-slate-200 rounded-xl text-sm text-slate-900 placeholder:text-slate-500 focus:outline-none focus:border-indigo-500 focus:ring-1 focus:ring-indigo-500 transition"
+                class="w-full pl-10 pr-3.5 py-2.5 bg-slate-50/80 border border-slate-200 rounded-xl text-sm text-slate-900 placeholder:text-slate-500 focus:outline-none focus:border-indigo-500 focus:ring-1 focus:ring-indigo-500 transition disabled:opacity-60"
                 autofocus
               />
             </div>
@@ -86,12 +90,23 @@ async function handleLogin() {
               <input
                 id="login-password"
                 v-model="form.password"
-                type="password"
+                :type="showPassword ? 'text' : 'password'"
                 autocomplete="current-password"
                 required
+                :disabled="loading"
                 placeholder="Enter password"
-                class="w-full pl-10 pr-3.5 py-2.5 bg-slate-50/80 border border-slate-200 rounded-xl text-sm text-slate-900 placeholder:text-slate-500 focus:outline-none focus:border-indigo-500 focus:ring-1 focus:ring-indigo-500 transition"
+                class="w-full pl-10 pr-10 py-2.5 bg-slate-50/80 border border-slate-200 rounded-xl text-sm text-slate-900 placeholder:text-slate-500 focus:outline-none focus:border-indigo-500 focus:ring-1 focus:ring-indigo-500 transition disabled:opacity-60"
               />
+              <button
+                type="button"
+                @click="showPassword = !showPassword"
+                class="absolute inset-y-0 right-0 pr-3 flex items-center text-slate-500 hover:text-slate-800 transition"
+                :aria-label="showPassword ? 'Hide password' : 'Show password'"
+                :title="showPassword ? 'Hide password' : 'Show password'"
+              >
+                <EyeOff v-if="showPassword" class="w-4 h-4" />
+                <Eye v-else class="w-4 h-4" />
+              </button>
             </div>
           </div>
 
@@ -107,15 +122,15 @@ async function handleLogin() {
         </form>
 
         <!-- Setup Link & Reset Hint -->
-        <div class="mt-4 flex items-center justify-between text-[11px] text-slate-400">
-          <router-link to="/account" class="hover:text-indigo-400 transition underline underline-offset-2">
+        <div class="mt-5 flex items-center justify-between text-xs text-slate-600">
+          <router-link to="/account" class="font-medium text-indigo-600 hover:text-indigo-700 transition underline underline-offset-2">
             Create administrator account
           </router-link>
-          <span class="text-slate-500">or set in .env</span>
+          <span class="text-slate-500">or set in <code class="font-mono text-[11px]">.env</code></span>
         </div>
 
         <!-- Footer -->
-        <div class="mt-8 pt-5 border-t border-slate-200/60 text-center">
+        <div class="mt-7 pt-5 border-t border-slate-200/70 text-center">
           <p class="text-[11px] text-slate-500">
             Self-Hosted Infrastructure Management
           </p>

@@ -14,8 +14,11 @@ import {
   Layers,
   X,
   GitBranch,
-  Terminal
+  Terminal,
+  Copy,
+  Check
 } from 'lucide-vue-next'
+import { useClipboardFeedback } from '../composables/useClipboardFeedback'
 
 const { apiFetch } = useApi()
 
@@ -30,6 +33,17 @@ const showConfirmModal = ref(false)
 const error = ref('')
 const message = ref('')
 const dismissedError = ref(false)
+const copiedKey = ref<string | null>(null)
+const clipboard = useClipboardFeedback<string>(
+  (key) => { copiedKey.value = key },
+  (msg) => { error.value = msg; dismissedError.value = false },
+)
+
+function handleEscapeKey(event: KeyboardEvent) {
+  if (event.key === 'Escape' && showConfirmModal.value) {
+    showConfirmModal.value = false
+  }
+}
 
 const activeError = computed(() => {
   if (dismissedError.value) return ''
@@ -76,6 +90,7 @@ async function fetchStatus() {
 
 onMounted(() => {
   fetchStatus()
+  window.addEventListener('keydown', handleEscapeKey)
 })
 
 async function saveChannel() {
@@ -185,6 +200,7 @@ function pollReconnection() {
 }
 
 onUnmounted(() => {
+  window.removeEventListener('keydown', handleEscapeKey)
   monitorRevision++
   if (reconnectTimer) clearTimeout(reconnectTimer)
   reconnectTimer = null
@@ -222,9 +238,10 @@ const lastCheckedText = computed(() => {
       <!-- Main Action: Check for updates -->
       <div class="flex items-center gap-2">
         <button
+          type="button"
           @click="checkForUpdates"
           :disabled="checking || installing || reconnecting"
-          class="cyber-btn flex items-center gap-1.5 text-xs text-cyan-600 border-cyan-500 bg-cyan-50/70 hover:bg-cyan-100 font-semibold"
+          class="inline-flex items-center justify-center gap-1.5 rounded-lg border border-cyan-300 bg-cyan-50/80 px-3.5 py-2 text-xs font-semibold text-cyan-800 shadow-sm transition hover:bg-cyan-100 disabled:cursor-not-allowed disabled:opacity-50"
         >
           <RefreshCw class="h-3.5 w-3.5" :class="checking ? 'animate-spin' : ''" />
           <span>{{ checking ? 'Checking Registry…' : 'Check for Updates' }}</span>
@@ -381,10 +398,21 @@ const lastCheckedText = computed(() => {
       <div class="border-t border-blue-200/60 pt-3 text-xs text-slate-700 space-y-2">
         <div class="font-semibold text-slate-800 text-[11px] uppercase tracking-wider">How to manage updates:</div>
         <div class="grid grid-cols-1 md:grid-cols-2 gap-3">
-          <div class="rounded-lg bg-white/80 border border-blue-200/60 p-3 space-y-1.5 shadow-2xs">
-            <div class="font-semibold text-slate-900 flex items-center gap-1.5">
-              <Terminal class="h-3.5 w-3.5 text-blue-600" />
-              <span>Update Local Build</span>
+          <div class="rounded-lg bg-white/85 border border-blue-200/60 p-3 space-y-1.5 shadow-sm">
+            <div class="flex items-center justify-between gap-2">
+              <div class="font-semibold text-slate-900 flex items-center gap-1.5">
+                <Terminal class="h-3.5 w-3.5 text-blue-600" />
+                <span>Update Local Build</span>
+              </div>
+              <button
+                type="button"
+                @click="clipboard.copy('local-cmd', 'git pull && docker compose up -d --build')"
+                class="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[10px] font-medium text-blue-700 hover:bg-blue-50 transition"
+              >
+                <Check v-if="copiedKey === 'local-cmd'" class="h-3 w-3 text-emerald-600" />
+                <Copy v-else class="h-3 w-3" />
+                <span>{{ copiedKey === 'local-cmd' ? 'Copied' : 'Copy' }}</span>
+              </button>
             </div>
             <p class="text-[11px] text-slate-600">
               Pull latest repository source changes and rebuild your containers locally:
@@ -394,10 +422,21 @@ const lastCheckedText = computed(() => {
             </div>
           </div>
 
-          <div class="rounded-lg bg-white/80 border border-blue-200/60 p-3 space-y-1.5 shadow-2xs">
-            <div class="font-semibold text-slate-900 flex items-center gap-1.5">
-              <Layers class="h-3.5 w-3.5 text-indigo-600" />
-              <span>Switch to Official Releases</span>
+          <div class="rounded-lg bg-white/85 border border-blue-200/60 p-3 space-y-1.5 shadow-sm">
+            <div class="flex items-center justify-between gap-2">
+              <div class="font-semibold text-slate-900 flex items-center gap-1.5">
+                <Layers class="h-3.5 w-3.5 text-indigo-600" />
+                <span>Switch to Official Releases</span>
+              </div>
+              <button
+                type="button"
+                @click="clipboard.copy('official-img', 'image: ghcr.io/ooflyeyesoo/docktun:latest')"
+                class="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[10px] font-medium text-indigo-700 hover:bg-indigo-50 transition"
+              >
+                <Check v-if="copiedKey === 'official-img'" class="h-3 w-3 text-emerald-600" />
+                <Copy v-else class="h-3 w-3" />
+                <span>{{ copiedKey === 'official-img' ? 'Copied' : 'Copy' }}</span>
+              </button>
             </div>
             <p class="text-[11px] text-slate-600">
               In your <code class="font-mono text-slate-800">docker-compose.yml</code>, replace <code class="font-mono text-slate-800">build: .</code> with the official signed image:
@@ -434,6 +473,7 @@ const lastCheckedText = computed(() => {
     <!-- DISMISSIBLE ERROR BANNER -->
     <div
       v-if="activeError"
+      role="alert"
       class="rounded-lg border border-red-500/40 bg-red-50 p-3 text-xs text-red-800 flex items-start justify-between gap-3 shadow-sm"
     >
       <div class="flex items-start gap-2">
@@ -444,9 +484,11 @@ const lastCheckedText = computed(() => {
         </div>
       </div>
       <button
+        type="button"
         @click="dismissError"
-        class="text-red-400 hover:text-red-700 p-0.5 rounded transition-colors shrink-0"
+        class="text-red-500 hover:text-red-700 p-0.5 rounded transition-colors shrink-0"
         title="Dismiss notice"
+        aria-label="Dismiss notice"
       >
         <X class="h-4 w-4" />
       </button>
@@ -461,16 +503,19 @@ const lastCheckedText = computed(() => {
     <!-- INSTALL CONFIRMATION MODAL -->
     <div
       v-if="showConfirmModal"
-      class="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 p-4 backdrop-blur-xs"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="confirm-update-title"
+      class="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 p-4 backdrop-blur-sm"
       @click.self="showConfirmModal = false"
     >
       <div class="w-full max-w-md rounded-xl border border-amber-500/40 bg-white p-6 shadow-xl space-y-4">
         <div class="flex items-start justify-between border-b border-slate-200 pb-3">
-          <div class="flex items-center gap-2.5 text-amber-700 font-bold text-sm">
+          <div id="confirm-update-title" class="flex items-center gap-2.5 text-amber-700 font-bold text-sm">
             <ArrowUpCircle class="h-5 w-5 text-amber-600" />
             <span>Confirm In-App DockTun Update</span>
           </div>
-          <button @click="showConfirmModal = false" class="text-slate-400 hover:text-slate-600">
+          <button type="button" @click="showConfirmModal = false" aria-label="Close modal" class="text-slate-400 hover:text-slate-600">
             <X class="h-5 w-5" />
           </button>
         </div>
