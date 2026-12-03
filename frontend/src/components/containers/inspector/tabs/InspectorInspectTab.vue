@@ -19,6 +19,8 @@ const formattedJson = computed(() => {
   }
 })
 
+const totalLines = computed(() => formattedJson.value.split('\n').length)
+
 const filteredLines = computed(() => {
   const lines = formattedJson.value.split('\n')
   if (!searchQuery.value.trim()) return lines
@@ -83,17 +85,20 @@ function downloadJson() {
 
     <!-- Search filter -->
     <div class="flex items-center gap-2 bg-white border border-slate-200 rounded-lg px-3 py-1.5">
-      <Search class="h-3.5 w-3.5 text-slate-400" />
+      <Search class="h-3.5 w-3.5 text-slate-400 shrink-0" />
       <input
         v-model="searchQuery"
         type="text"
         placeholder="Search inspect properties (e.g. IPAddress, Mounts, Env)..."
         class="w-full bg-transparent text-xs text-slate-800 placeholder-slate-400 focus:outline-none font-mono"
       />
+      <span v-if="searchQuery.trim()" class="text-[10px] text-cyan-700 font-mono whitespace-nowrap">
+        {{ filteredLines.length }} / {{ totalLines }} lines
+      </span>
       <button
         v-if="searchQuery"
         @click="searchQuery = ''"
-        class="text-slate-400 hover:text-slate-600 text-xs"
+        class="text-slate-400 hover:text-slate-600 text-xs shrink-0"
       >
         Clear
       </button>
@@ -101,7 +106,10 @@ function downloadJson() {
 
     <!-- JSON Viewer -->
     <div class="max-h-[60vh] overflow-y-auto rounded-lg border border-slate-200 bg-slate-900 p-4 font-mono text-xs leading-relaxed text-slate-100 shadow-inner">
-      <pre class="whitespace-pre overflow-x-auto text-[11px]"><code class="text-emerald-400">{{ filteredLines.join('\n') }}</code></pre>
+      <div v-if="filteredLines.length === 0" class="py-6 text-center text-slate-400 text-xs">
+        No JSON lines match "{{ searchQuery }}".
+      </div>
+      <pre v-else class="whitespace-pre overflow-x-auto text-[11px]"><code class="text-emerald-400">{{ filteredLines.join('\n') }}</code></pre>
     </div>
   </div>
 </template>

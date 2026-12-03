@@ -123,7 +123,7 @@ onUnmounted(() => {
           </p>
         </div>
 
-        <div class="flex items-center gap-2">
+        <div class="flex flex-wrap items-center gap-2">
           <span
             v-if="envMsg"
             class="text-xs font-medium"
@@ -162,8 +162,8 @@ onUnmounted(() => {
             :disabled="envSaving || envLoading || !envLoaded || !projectFilesWritable"
             class="cyber-btn text-xs flex items-center gap-1.5 text-emerald-700 border-emerald-600 bg-emerald-50/40 hover:bg-emerald-100/50"
           >
-            <RotateCcw class="h-3.5 w-3.5" />
-            <span>Save & Apply</span>
+            <RotateCcw class="h-3.5 w-3.5" :class="envSaving ? 'animate-spin' : ''" />
+            <span>{{ envSaving ? 'Applying…' : 'Save & Apply' }}</span>
           </button>
         </div>
       </div>
@@ -213,7 +213,12 @@ onUnmounted(() => {
       </div>
 
       <!-- .env Editor -->
+      <div v-if="envLoading && !envLoaded" class="rounded-lg border border-slate-200 bg-slate-50 p-8 text-center text-xs text-slate-500 flex items-center justify-center gap-2">
+        <RotateCcw class="h-3.5 w-3.5 animate-spin text-cyan-600" />
+        <span>Loading .env file…</span>
+      </div>
       <textarea
+        v-else
         v-model="envContent"
         :readonly="!projectFilesWritable"
         :disabled="!envLoaded || envSaving"

@@ -1,7 +1,8 @@
 <script setup lang="ts">
-import { computed } from 'vue'
+import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
-import { ArrowUpCircle, X, CheckCircle2, AlertCircle, Sparkles, ExternalLink } from 'lucide-vue-next'
+import { ArrowUpCircle, X, CheckCircle2, AlertCircle, Sparkles, ExternalLink, RotateCcw, Copy, Check } from 'lucide-vue-next'
+import { useClipboardFeedback } from '../../../composables/useClipboardFeedback'
 
 export interface UpdateContainerItem {
   id: string
@@ -47,6 +48,31 @@ const emit = defineEmits<{
 }>()
 
 const router = useRouter()
+
+const copiedOutput = ref(false)
+const resultClipboard = useClipboardFeedback<boolean>(key => { copiedOutput.value = key === true })
+watch(() => props.result, () => resultClipboard.reset())
+function copyResultOutput() {
+  if (!props.result?.output) return
+  return resultClipboard.copy(true, props.result.output)
+}
+
+function checkBadgeClass(status = '') {
+  const s = status.toLowerCase()
+  if (s === 'pass' || s === 'ok' || s === 'ready' || s === 'success') return 'bg-emerald-50 text-emerald-700 border-emerald-200'
+  if (s === 'warn' || s === 'warning') return 'bg-amber-50 text-amber-700 border-amber-200'
+  if (s === 'fail' || s === 'failed' || s === 'error' || s === 'blocked') return 'bg-rose-50 text-rose-700 border-rose-200'
+  return 'bg-slate-100 text-slate-700 border-slate-200'
+}
+
+function onKeyDown(e: KeyboardEvent) {
+  if (e.key !== 'Escape') return
+  if (props.result) emit('close-result')
+  else if (props.confirmContainer) emit('close-confirm')
+}
+
+onMounted(() => window.addEventListener('keydown', onKeyDown))
+onUnmounted(() => window.removeEventListener('keydown', onKeyDown))
 
 const isDockTunSelf = computed(() => {
   if (!props.confirmContainer) return false
@@ -104,12 +130,15 @@ function onResultBackdropClick(e: MouseEvent) {
   <!-- UPDATE CONFIRMATION MODAL -->
   <div
     v-if="confirmContainer"
-    class="fixed inset-0 z-50 flex items-center justify-center bg-slate-50/85 p-4 backdrop-blur-md"
+    class="fixed inset-0 z-[60] flex items-center justify-center bg-slate-900/45 p-4 backdrop-blur-xs"
     @mousedown="onConfirmBackdropMouseDown"
     @click="onConfirmBackdropClick"
   >
     <div
-      class="w-full max-w-lg rounded-xl border border-amber-500/40 bg-white p-6 shadow-sm space-y-5"
+      class="w-full max-w-lg rounded-xl border border-amber-300 bg-white p-6 shadow-xl space-y-5"
+      role="dialog"
+      aria-modal="true"
+      aria-label="Update container confirmation"
       @mousedown.stop
       @mouseup.stop
       @click.stop
@@ -129,14 +158,22 @@ function onResultBackdropClick(e: MouseEvent) {
         </button>
       </div>
 
-      <div v-if="updatePlanLoading || updatePlanError || (updatePlan?.checks && updatePlan.checks.length > 0)" class="space-y-2 text-xs" aria-live="polite">
-        <p v-if="updatePlanLoading">Staging candidate image and checking migration safety. Your running container is unchanged.</p>
-        <p v-if="updatePlanError" role="alert" class="text-red-600">{{ updatePlanError }}</p>
-        <div v-for="check in updatePlan?.checks || []" :key="check.id" class="border-b border-slate-100 pb-2">
-          <strong>{{ check.label }} · {{ check.status }}</strong>
-          <p class="mt-1">{{ check.message }}</p>
+      <div v-if="updatePlanLoading || updatePlanError || (updatePlan?.checks && updatePlan.checks.length > 0)" class="space-y-2 text-xs rounded-lg border border-slate-200 bg-slate-50/80 p-3.5" aria-live="polite">
+        <p v-if="updatePlanLoading" class="flex items-center gap-2 text-slate-600">
+          <RotateCcw class="h-3.5 w-3.5 animate-spin text-amber-600 shrink-0" />
+          <span>Staging candidate image and checking migration safety. Your running container is unchanged.</span>
+        </p>
+        <p v-if="updatePlanError" role="alert" class="text-rose-700 font-medium">{{ updatePlanError }}</p>
+        <div v-for="check in updatePlan?.checks || []" :key="check.id" class="border-b border-slate-200/70 last:border-b-0 pb-2 last:pb-0">
+          <div class="flex items-center justify-between gap-2">
+            <strong class="text-slate-800">{{ check.label }}</strong>
+            <span class="rounded-full border px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide" :class="checkBadgeClass(check.status)">
+              {{ check.status }}
+            </span>
+          </div>
+          <p class="mt-1 text-slate-600">{{ check.message }}</p>
         </div>
-        <p v-if="updatePlan?.rollback_scope" class="text-amber-800">{{ updatePlan.rollback_scope }}</p>
+        <p v-if="updatePlan?.rollback_scope" class="text-amber-800 font-medium pt-1">{{ updatePlan.rollback_scope }}</p>
       </div>
 
       <div class="space-y-3 rounded-lg border border-slate-200 bg-slate-50 p-4 text-xs font-mono">
@@ -193,8 +230,8 @@ function onResultBackdropClick(e: MouseEvent) {
         <button
           v-else
           @click="emit('confirm', confirmContainer)"
-          :disabled="updatePlanLoading || (updatePlan && !updatePlan.ready) || !!updatePlanError"
-          class="cyber-btn flex items-center gap-2 text-xs text-amber-200 border-amber-500/80 bg-gradient-to-r from-amber-600 to-orange-600 hover:from-amber-500 hover:to-orange-500 font-bold shadow-lg shadow-amber-900/30 disabled:opacity-50 disabled:cursor-not-allowed"
+          :disabled="Boolean(updatePlanLoading || (updatePlan && !updatePlan.ready) || updatePlanError)"
+          class="cyber-btn flex items-center gap-2 text-xs text-white border-amber-600 bg-gradient-to-r from-amber-600 to-orange-600 hover:from-amber-500 hover:to-orange-500 font-bold shadow-md shadow-amber-900/20 disabled:opacity-50 disabled:cursor-not-allowed"
         >
           <ArrowUpCircle class="h-4 w-4" />
           <span>Pull & Recreate Container</span>
@@ -206,13 +243,16 @@ function onResultBackdropClick(e: MouseEvent) {
   <!-- UPDATE RESULT MODAL -->
   <div
     v-if="result"
-    class="fixed inset-0 z-50 flex items-center justify-center bg-slate-50/85 p-4 backdrop-blur-md"
+    class="fixed inset-0 z-[60] flex items-center justify-center bg-slate-900/45 p-4 backdrop-blur-xs"
     @mousedown="onResultBackdropMouseDown"
     @click="onResultBackdropClick"
   >
     <div
-      class="w-full max-w-2xl rounded-xl border bg-white p-6 shadow-sm space-y-4"
-      :class="result.success ? 'border-emerald-500/40' : 'border-red-500/40'"
+      class="w-full max-w-2xl rounded-xl border bg-white p-6 shadow-xl space-y-4"
+      :class="result.success ? 'border-emerald-300' : 'border-rose-300'"
+      role="dialog"
+      aria-modal="true"
+      aria-label="Update result"
       @mousedown.stop
       @mouseup.stop
       @click.stop
@@ -221,7 +261,7 @@ function onResultBackdropClick(e: MouseEvent) {
         <div class="flex items-center gap-3">
           <div
             class="rounded-lg p-2.5 border"
-            :class="result.success ? 'bg-emerald-500/20 text-emerald-600 border-emerald-500/30' : 'bg-red-500/20 text-red-600 border-red-500/30'"
+            :class="result.success ? 'bg-emerald-50 text-emerald-600 border-emerald-200' : 'bg-rose-50 text-rose-600 border-rose-200'"
           >
             <CheckCircle2 v-if="result.success" class="h-6 w-6" />
             <AlertCircle v-else class="h-6 w-6" />
@@ -233,9 +273,22 @@ function onResultBackdropClick(e: MouseEvent) {
             <p class="text-xs text-slate-600 font-mono">{{ result.name }}</p>
           </div>
         </div>
-        <button @click="emit('close-result')" class="text-slate-600 hover:text-slate-800">
-          <X class="h-5 w-5" />
-        </button>
+        <div class="flex items-center gap-2">
+          <button
+            type="button"
+            @click="copyResultOutput"
+            :disabled="!result.output"
+            class="cyber-btn-secondary text-xs flex items-center gap-1"
+            title="Copy update output"
+          >
+            <Check v-if="copiedOutput" class="h-3.5 w-3.5 text-emerald-600" />
+            <Copy v-else class="h-3.5 w-3.5" />
+            <span>{{ copiedOutput ? 'Copied' : 'Copy Output' }}</span>
+          </button>
+          <button @click="emit('close-result')" class="text-slate-600 hover:text-slate-800 p-1">
+            <X class="h-5 w-5" />
+          </button>
+        </div>
       </div>
 
       <div class="max-h-72 overflow-y-auto rounded-lg border border-slate-200 bg-slate-50 p-4 font-mono text-xs leading-relaxed text-slate-700 shadow-inner">

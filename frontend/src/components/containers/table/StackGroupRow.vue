@@ -82,6 +82,7 @@ function handleMenuAction(action: () => void) {
             type="button"
             @click="emit('toggle-collapse', group.key)"
             class="flex items-center gap-1.5 group cursor-pointer text-left focus:outline-none"
+            :aria-expanded="!isCollapsed"
             :title="isCollapsed ? 'Expand stack' : 'Collapse stack'"
           >
             <component
@@ -263,7 +264,7 @@ function handleMenuAction(action: () => void) {
 
                   <!-- Delete Stack -->
                   <button
-                    v-if="group.name !== 'docktun'"
+                    v-if="group.name?.toLowerCase() !== 'docktun'"
                     type="button"
                     @click="handleMenuAction(() => emit('delete-stack', group.projectId!, group.name, group.projectPath))"
                     :disabled="!!stackActionLoading?.[group.projectId]"
@@ -277,6 +278,13 @@ function handleMenuAction(action: () => void) {
             </div>
           </div>
         </div>
+        <span
+          v-else-if="group.isStack"
+          class="inline-flex items-center rounded-md border border-slate-200 bg-white px-2 py-0.5 text-[10px] font-medium text-slate-500 self-end sm:self-center"
+          title="Compose stack discovered from Docker labels without a registered DockTun project"
+        >
+          External Compose
+        </span>
       </div>
     </td>
   </tr>

@@ -36,8 +36,11 @@ const memoryColorClass = computed(() => {
     :title="running ? `CPU: ${cpu || '0%'} | Memory: ${memory || '—'}` : 'Container stopped'"
   >
     <!-- CPU Gauge -->
-    <div class="flex items-center gap-1.5 w-20">
-      <span class="w-9 text-right text-slate-700 font-medium truncate">
+    <div class="flex items-center gap-1.5 w-22">
+      <span
+        class="w-11 text-right font-medium truncate"
+        :class="running ? 'text-slate-700' : 'text-slate-400'"
+      >
         {{ running && cpu ? (cpu.endsWith('%') ? cpu : `${cpu}%`) : '—' }}
       </span>
       <div class="h-1.5 w-9 flex-1 rounded-full bg-slate-200 overflow-hidden">
@@ -52,7 +55,11 @@ const memoryColorClass = computed(() => {
 
     <!-- Memory Gauge -->
     <div class="flex items-center gap-1.5 w-24">
-      <span class="w-14 text-right text-slate-700 font-medium truncate" :title="memoryInfo.total ? `${memoryInfo.used} / ${memoryInfo.total}` : memoryInfo.used">
+      <span
+        class="w-14 text-right font-medium truncate"
+        :class="running ? 'text-slate-700' : 'text-slate-400'"
+        :title="memoryInfo.total ? `${memoryInfo.used} / ${memoryInfo.total}` : memoryInfo.used"
+      >
         {{ memoryInfo.used }}
       </span>
       <div class="h-1.5 w-9 flex-1 rounded-full bg-slate-200 overflow-hidden">

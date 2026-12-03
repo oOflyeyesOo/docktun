@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, watch } from 'vue'
+import { onMounted, onUnmounted, ref, watch } from 'vue'
 import { Rocket, X } from 'lucide-vue-next'
 
 interface StackDeployPromptData {
@@ -38,8 +38,16 @@ function onInput(val: string) {
 }
 
 function handleConfirm() {
-  emit('confirm', localBranch.value)
+  if (!localBranch.value.trim()) return
+  emit('confirm', localBranch.value.trim())
 }
+
+function onKeyDown(e: KeyboardEvent) {
+  if (e.key === 'Escape') emit('close')
+}
+
+onMounted(() => window.addEventListener('keydown', onKeyDown))
+onUnmounted(() => window.removeEventListener('keydown', onKeyDown))
 
 let backdropMouseDown = false
 
@@ -62,20 +70,23 @@ function onBackdropClick(e: MouseEvent) {
 
 <template>
   <div
-    class="fixed inset-0 z-50 flex items-center justify-center bg-slate-50/85 p-4 backdrop-blur-md"
+    class="fixed inset-0 z-[60] flex items-center justify-center bg-slate-900/45 p-4 backdrop-blur-xs"
     @mousedown="onBackdropMouseDown"
     @click="onBackdropClick"
   >
     <div
-      class="w-full max-w-md rounded-xl border border-violet-500/40 bg-white p-6 shadow-sm space-y-4"
+      class="w-full max-w-md rounded-xl border border-indigo-200 bg-white p-6 shadow-xl space-y-4"
+      role="dialog"
+      aria-modal="true"
+      aria-label="Deploy stack"
       @mousedown.stop
       @mouseup.stop
       @click.stop
     >
       <div class="flex items-start justify-between border-b border-slate-200 pb-3">
-        <div class="flex items-center gap-2 text-violet-300 font-bold">
-          <Rocket class="h-5 w-5" />
-          <span>Deploy Stack: {{ modal.projectName }}</span>
+        <div class="flex items-center gap-2 text-slate-900 font-bold">
+          <Rocket class="h-5 w-5 text-indigo-600" />
+          <span>Deploy Stack: <span class="font-mono">{{ modal.projectName }}</span></span>
         </div>
         <button @click="emit('close')" class="text-slate-600 hover:text-slate-800">
           <X class="h-5 w-5" />
@@ -92,7 +103,7 @@ function onBackdropClick(e: MouseEvent) {
           @keyup.enter="handleConfirm"
         />
         <p class="text-[11px] text-slate-500">
-          DockTun will fetch remote changes, checkout this ref, git pull, and execute <code class="text-cyan-600 font-mono">docker compose up -d --build</code>.
+          DockTun will fetch remote changes, checkout this ref, git pull, and execute <code class="text-cyan-700 font-mono">docker compose up -d --build</code>.
         </p>
       </div>
 
@@ -100,7 +111,8 @@ function onBackdropClick(e: MouseEvent) {
         <button @click="emit('close')" class="cyber-btn-secondary text-xs">Cancel</button>
         <button
           @click="handleConfirm"
-          class="cyber-btn flex items-center gap-1.5 text-xs text-violet-300 border-violet-600 bg-violet-950/40 hover:bg-violet-900/60 font-bold"
+          :disabled="!localBranch.trim()"
+          class="cyber-btn flex items-center gap-1.5 text-xs text-white border-indigo-600 bg-indigo-600 hover:bg-indigo-700 font-bold"
         >
           <Rocket class="h-3.5 w-3.5" />
           <span>Start Deployment</span>

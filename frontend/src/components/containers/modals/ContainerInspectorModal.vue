@@ -34,9 +34,10 @@ import {
   Save,
   GitBranch,
   Plus,
+  AlertCircle,
 } from 'lucide-vue-next'
 import { hasLocalWebLink, localAddress } from '../../../lib/containerPorts.mjs'
-import { parseMemoryUsage, getMemoryUsageColor } from '../../../lib/containers-table.mjs'
+import { parseCpuPercent as parseCpuPercentSafe, parseMemoryUsage, getMemoryUsageColor } from '../../../lib/containers-table.mjs'
 import ContainerExposure from '../../ContainerExposure.vue'
 import InspectorLogsTab from '../inspector/tabs/InspectorLogsTab.vue'
 import InspectorTerminalTab from '../inspector/tabs/InspectorTerminalTab.vue'
@@ -118,6 +119,7 @@ const props = defineProps<{
   exposeSaving?: Record<string, boolean>
   exposeMsg?: Record<string, any>
   getExpose?: (id: string) => any
+  suspendEscape?: boolean
 }>()
 
 const emit = defineEmits<{
@@ -149,10 +151,8 @@ function copyToClipboard(key: string, text?: string) {
   return inspectorClipboard.copy(key, text)
 }
 
-function parseCpuPercent(cpuStr?: string): number {
-  if (!cpuStr) return 0
-  const n = parseFloat(cpuStr.replace('%', ''))
-  return isNaN(n) ? 0 : Math.min(n, 100)
+function parseCpuPercent(cpuStr?: string, running = true): number {
+  return Math.min(parseCpuPercentSafe(cpuStr, running), 100)
 }
 
 const { apiFetch } = useApi()
@@ -204,6 +204,10 @@ function initResourceDraft() {
     restart_policy: policy
   }
 }
+
+watch(() => props.container?.id, () => {
+  resourcesMsg.value = null
+})
 
 watch(() => props.container, () => {
   initResourceDraft()
@@ -282,7 +286,7 @@ function openDockTunUpdater() {
 }
 
 function onKeyDown(e: KeyboardEvent) {
-  if (e.key === 'Escape') {
+  if (e.key === 'Escape' && !props.suspendEscape) {
     emit('close')
   }
 }
@@ -322,14 +326,17 @@ function onBackdropClick(e: MouseEvent) {
 <template>
   <div
     v-if="container"
-    class="fixed inset-0 z-50 flex items-center justify-center bg-slate-50/85 p-2 sm:p-4 backdrop-blur-md"
+    class="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/45 p-2 sm:p-4 backdrop-blur-xs"
     tabindex="-1"
-    @keydown.esc="emit('close')"
+    @keydown.esc="onKeyDown"
     @mousedown="onBackdropMouseDown"
     @click="onBackdropClick"
   >
     <div
-      class="flex max-h-[92vh] w-full max-w-5xl flex-col rounded-xl border border-slate-300 bg-white shadow-sm overflow-hidden"
+      class="flex max-h-[92vh] w-full max-w-5xl flex-col rounded-xl border border-slate-200 bg-white shadow-xl overflow-hidden"
+      role="dialog"
+      aria-modal="true"
+      :aria-label="`Inspect container ${container.name}`"
       @mousedown.stop
       @mouseup.stop
       @click.stop
@@ -411,8 +418,8 @@ function onBackdropClick(e: MouseEvent) {
       <div class="flex items-center gap-1 overflow-x-auto border-b border-slate-200 bg-slate-50/80 px-4 py-2 text-xs">
         <button
           @click="selectTab('overview')"
-          class="flex items-center gap-2 rounded-lg px-3 py-1.5 font-medium transition-colors whitespace-nowrap cursor-pointer"
-          :class="activeTab === 'overview' ? 'bg-cyan-50/60 text-cyan-700 border border-cyan-800/60' : 'text-slate-600 hover:text-slate-800'"
+          class="flex items-center gap-2 rounded-lg px-3 py-1.5 font-medium transition-colors whitespace-nowrap cursor-pointer border"
+          :class="activeTab === 'overview' ? 'bg-cyan-50 text-cyan-800 border-cyan-500/60 shadow-2xs' : 'border-transparent text-slate-600 hover:text-slate-800 hover:bg-slate-100/70'"
         >
           <Activity class="h-3.5 w-3.5" />
           <span>Overview</span>
@@ -420,8 +427,8 @@ function onBackdropClick(e: MouseEvent) {
 
         <button
           @click="selectTab('access')"
-          class="flex items-center gap-2 rounded-lg px-3 py-1.5 font-medium transition-colors whitespace-nowrap cursor-pointer"
-          :class="activeTab === 'access' ? 'bg-cyan-50/60 text-cyan-700 border border-cyan-800/60' : 'text-slate-600 hover:text-slate-800'"
+          class="flex items-center gap-2 rounded-lg px-3 py-1.5 font-medium transition-colors whitespace-nowrap cursor-pointer border"
+          :class="activeTab === 'access' ? 'bg-cyan-50 text-cyan-800 border-cyan-500/60 shadow-2xs' : 'border-transparent text-slate-600 hover:text-slate-800 hover:bg-slate-100/70'"
         >
           <Globe class="h-3.5 w-3.5" />
           <span>Access & Networks</span>
@@ -434,8 +441,8 @@ function onBackdropClick(e: MouseEvent) {
 
         <button
           @click="selectTab('compose')"
-          class="flex items-center gap-2 rounded-lg px-3 py-1.5 font-medium transition-colors whitespace-nowrap cursor-pointer"
-          :class="activeTab === 'compose' ? 'bg-cyan-50/60 text-cyan-700 border border-cyan-800/60' : 'text-slate-600 hover:text-slate-800'"
+          class="flex items-center gap-2 rounded-lg px-3 py-1.5 font-medium transition-colors whitespace-nowrap cursor-pointer border"
+          :class="activeTab === 'compose' ? 'bg-cyan-50 text-cyan-800 border-cyan-500/60 shadow-2xs' : 'border-transparent text-slate-600 hover:text-slate-800 hover:bg-slate-100/70'"
         >
           <FileCode class="h-3.5 w-3.5" />
           <span>Compose</span>
@@ -449,8 +456,8 @@ function onBackdropClick(e: MouseEvent) {
 
         <button
           @click="selectTab('env')"
-          class="flex items-center gap-2 rounded-lg px-3 py-1.5 font-medium transition-colors whitespace-nowrap cursor-pointer"
-          :class="activeTab === 'env' ? 'bg-cyan-50/60 text-cyan-700 border border-cyan-800/60' : 'text-slate-600 hover:text-slate-800'"
+          class="flex items-center gap-2 rounded-lg px-3 py-1.5 font-medium transition-colors whitespace-nowrap cursor-pointer border"
+          :class="activeTab === 'env' ? 'bg-cyan-50 text-cyan-800 border-cyan-500/60 shadow-2xs' : 'border-transparent text-slate-600 hover:text-slate-800 hover:bg-slate-100/70'"
         >
           <Sliders class="h-3.5 w-3.5" />
           <span>Environment (.env)</span>
@@ -458,8 +465,8 @@ function onBackdropClick(e: MouseEvent) {
 
         <button
           @click="selectTab('files')"
-          class="flex items-center gap-2 rounded-lg px-3 py-1.5 font-medium transition-colors whitespace-nowrap cursor-pointer"
-          :class="activeTab === 'files' ? 'bg-cyan-50/60 text-cyan-700 border border-cyan-800/60' : 'text-slate-600 hover:text-slate-800'"
+          class="flex items-center gap-2 rounded-lg px-3 py-1.5 font-medium transition-colors whitespace-nowrap cursor-pointer border"
+          :class="activeTab === 'files' ? 'bg-cyan-50 text-cyan-800 border-cyan-500/60 shadow-2xs' : 'border-transparent text-slate-600 hover:text-slate-800 hover:bg-slate-100/70'"
         >
           <FolderOpen class="h-3.5 w-3.5" />
           <span>Files & Storage</span>
@@ -467,8 +474,8 @@ function onBackdropClick(e: MouseEvent) {
 
         <button
           @click="selectTab('logs')"
-          class="flex items-center gap-2 rounded-lg px-3 py-1.5 font-medium transition-colors whitespace-nowrap cursor-pointer"
-          :class="activeTab === 'logs' ? 'bg-cyan-50/60 text-cyan-700 border border-cyan-800/60' : 'text-slate-600 hover:text-slate-800'"
+          class="flex items-center gap-2 rounded-lg px-3 py-1.5 font-medium transition-colors whitespace-nowrap cursor-pointer border"
+          :class="activeTab === 'logs' ? 'bg-cyan-50 text-cyan-800 border-cyan-500/60 shadow-2xs' : 'border-transparent text-slate-600 hover:text-slate-800 hover:bg-slate-100/70'"
         >
           <ScrollText class="h-3.5 w-3.5" />
           <span>Realtime Logs</span>
@@ -476,8 +483,8 @@ function onBackdropClick(e: MouseEvent) {
 
         <button
           @click="selectTab('exec')"
-          class="flex items-center gap-2 rounded-lg px-3 py-1.5 font-medium transition-colors whitespace-nowrap cursor-pointer"
-          :class="activeTab === 'exec' ? 'bg-cyan-50/60 text-cyan-700 border border-cyan-800/60' : 'text-slate-600 hover:text-slate-800'"
+          class="flex items-center gap-2 rounded-lg px-3 py-1.5 font-medium transition-colors whitespace-nowrap cursor-pointer border"
+          :class="activeTab === 'exec' ? 'bg-cyan-50 text-cyan-800 border-cyan-500/60 shadow-2xs' : 'border-transparent text-slate-600 hover:text-slate-800 hover:bg-slate-100/70'"
         >
           <Terminal class="h-3.5 w-3.5" />
           <span>Terminal (Exec)</span>
@@ -485,8 +492,8 @@ function onBackdropClick(e: MouseEvent) {
 
         <button
           @click="selectTab('inspect')"
-          class="flex items-center gap-2 rounded-lg px-3 py-1.5 font-medium transition-colors whitespace-nowrap cursor-pointer"
-          :class="activeTab === 'inspect' ? 'bg-cyan-50/60 text-cyan-700 border border-cyan-800/60' : 'text-slate-600 hover:text-slate-800'"
+          class="flex items-center gap-2 rounded-lg px-3 py-1.5 font-medium transition-colors whitespace-nowrap cursor-pointer border"
+          :class="activeTab === 'inspect' ? 'bg-cyan-50 text-cyan-800 border-cyan-500/60 shadow-2xs' : 'border-transparent text-slate-600 hover:text-slate-800 hover:bg-slate-100/70'"
         >
           <Code2 class="h-3.5 w-3.5" />
           <span>Inspect (JSON)</span>
@@ -565,12 +572,14 @@ function onBackdropClick(e: MouseEvent) {
                 <span class="flex items-center gap-1.5 font-semibold uppercase tracking-wider text-[10px] group-hover:text-cyan-600 transition">
                   <Cpu class="h-3.5 w-3.5 text-cyan-600" /> CPU Usage &rarr;
                 </span>
-                <span class="font-mono text-cyan-600 font-bold">{{ container.cpu || '0.0%' }}</span>
+                <span class="font-mono font-bold" :class="container.running ? 'text-cyan-700' : 'text-slate-400'">
+                  {{ container.running ? (container.cpu || '0.0%') : '—' }}
+                </span>
               </div>
-              <div class="h-2 w-full overflow-hidden rounded-full bg-slate-100">
+              <div class="h-2 w-full overflow-hidden rounded-full bg-slate-200/70">
                 <div
-                  class="h-full bg-cyan-400 transition-all duration-300"
-                  :style="{ width: `${parseCpuPercent(container.cpu)}%` }"
+                  class="h-full bg-cyan-500 transition-all duration-300"
+                  :style="{ width: `${parseCpuPercent(container.cpu, container.running)}%` }"
                 ></div>
               </div>
             </router-link>
@@ -581,20 +590,20 @@ function onBackdropClick(e: MouseEvent) {
                 <span class="flex items-center gap-1.5 font-semibold uppercase tracking-wider text-[10px]">
                   <Layers class="h-3.5 w-3.5 text-emerald-600" /> Memory
                 </span>
-                <span class="font-mono text-emerald-600 font-bold truncate max-w-[90px]">
-                  {{ parseMemoryUsage(container.memory).used }}
+                <span class="font-mono font-bold truncate max-w-[90px]" :class="container.running ? 'text-emerald-700' : 'text-slate-400'">
+                  {{ parseMemoryUsage(container.memory, container.running).used }}
                 </span>
               </div>
-              <div class="h-2 w-full overflow-hidden rounded-full bg-slate-100 mb-1">
+              <div class="h-2 w-full overflow-hidden rounded-full bg-slate-200/70 mb-1">
                 <div
                   class="h-full transition-all duration-300"
-                  :class="getMemoryUsageColor(parseMemoryUsage(container.memory).percent)"
-                  :style="{ width: `${Math.min(parseMemoryUsage(container.memory).percent, 100)}%` }"
+                  :class="getMemoryUsageColor(parseMemoryUsage(container.memory, container.running).percent)"
+                  :style="{ width: `${Math.min(parseMemoryUsage(container.memory, container.running).percent, 100)}%` }"
                 ></div>
               </div>
               <div class="flex items-center justify-between text-[10px] text-slate-500 font-mono truncate">
-                <span>Limit: {{ parseMemoryUsage(container.memory).total || 'Unlimited' }}</span>
-                <span v-if="parseMemoryUsage(container.memory).percent > 0">{{ parseMemoryUsage(container.memory).percent }}%</span>
+                <span>Limit: {{ parseMemoryUsage(container.memory, container.running).total || (container.running ? 'Unlimited' : '—') }}</span>
+                <span v-if="parseMemoryUsage(container.memory, container.running).percent > 0">{{ parseMemoryUsage(container.memory, container.running).percent }}%</span>
               </div>
             </div>
 
@@ -652,7 +661,7 @@ function onBackdropClick(e: MouseEvent) {
                   v-if="container.update_available && !container.project_id"
                   @click="emit('confirm-update', container)"
                   :disabled="!!updatingContainer?.[container.id]"
-                  class="cyber-btn flex items-center gap-1.5 text-xs text-amber-200 border-amber-500 bg-amber-50/70 hover:bg-amber-100"
+                  class="cyber-btn flex items-center gap-1.5 text-xs text-amber-900 border-amber-400 bg-amber-50 hover:bg-amber-100 font-semibold"
                 >
                   <ArrowUpCircle class="h-3.5 w-3.5 text-amber-600" :class="updatingContainer?.[container.id] ? 'animate-spin' : ''" />
                   <span>{{ updatingContainer?.[container.id] ? 'Updating…' : 'Update to Latest' }}</span>
@@ -661,10 +670,10 @@ function onBackdropClick(e: MouseEvent) {
                   v-if="container.update_available && container.project_id"
                   @click="emit('deploy-stack', container.project_id, container.project_name || container.name)"
                   :disabled="!!stackActionLoading?.[container.project_id]"
-                  class="cyber-btn flex items-center gap-1.5 text-xs text-violet-700 border-violet-500 bg-violet-50/70 hover:bg-violet-100"
+                  class="cyber-btn flex items-center gap-1.5 text-xs text-indigo-800 border-indigo-400 bg-indigo-50 hover:bg-indigo-100 font-semibold"
                   title="Deploy / pull latest Git updates and recreate stack"
                 >
-                  <Rocket class="h-3.5 w-3.5 text-violet-600" :class="stackActionLoading?.[container.project_id] ? 'animate-spin' : ''" />
+                  <Rocket class="h-3.5 w-3.5 text-indigo-600" :class="stackActionLoading?.[container.project_id] ? 'animate-spin' : ''" />
                   <span>{{ stackActionLoading?.[container.project_id] ? 'Deploying…' : 'Deploy / Pull Stack' }}</span>
                 </button>
               </div>
@@ -787,7 +796,7 @@ function onBackdropClick(e: MouseEvent) {
           </div>
 
           <!-- Live Resource Limits Tuning Card -->
-          <div class="rounded-lg border border-cyan-800/40 bg-slate-50 p-4 space-y-4 shadow-xs">
+          <div class="rounded-lg border border-cyan-200 bg-slate-50 p-4 space-y-4 shadow-xs">
             <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 border-b border-slate-200/80 pb-3">
               <div>
                 <h3 class="text-xs font-bold uppercase tracking-wider text-slate-700 flex items-center gap-2">
@@ -940,6 +949,14 @@ function onBackdropClick(e: MouseEvent) {
                     :class="resourceDraft.memory_mode === '2g' ? 'bg-emerald-600 text-white border-emerald-600' : 'bg-slate-50 text-slate-700 border-slate-200 hover:border-emerald-400'"
                   >
                     2GB
+                  </button>
+                  <button
+                    type="button"
+                    @click="resourceDraft.memory_mode = '4g'"
+                    class="px-2 py-1 rounded text-[11px] font-mono border transition cursor-pointer"
+                    :class="resourceDraft.memory_mode === '4g' ? 'bg-emerald-600 text-white border-emerald-600' : 'bg-slate-50 text-slate-700 border-slate-200 hover:border-emerald-400'"
+                  >
+                    4GB
                   </button>
                   <button
                     type="button"
@@ -1159,60 +1176,58 @@ function onBackdropClick(e: MouseEvent) {
           <!-- If Container is Linked to a Project -->
           <div v-if="container.project_id" class="space-y-4">
             <div class="flex flex-col gap-3 border-b border-slate-200 pb-3">
-              <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+              <div class="flex flex-col lg:flex-row lg:items-center justify-between gap-2.5">
                 <div>
                   <h3 class="text-sm font-bold text-slate-900 flex items-center gap-2">
                     <FileCode class="h-4 w-4 text-cyan-600" />
                     <span>Stack Compose: {{ container.project_name || container.name }}</span>
                   </h3>
-                  <p class="text-xs text-slate-600 font-mono">
+                  <p class="text-xs text-slate-600 font-mono break-all">
                     {{ container.project_path }}/{{ composeFilename || 'docker-compose.yml' }}
                   </p>
                 </div>
 
-                <!-- Stack Action Buttons -->
+                <!-- Stack Lifecycle Action Group -->
                 <div class="flex flex-wrap items-center gap-1.5">
-                  <span v-if="composeMsg" class="text-xs font-medium mr-1" :class="composeEditor?.error ? 'text-red-600' : 'text-emerald-600'">
-                    {{ composeMsg }}
-                  </span>
+                  <div class="inline-flex flex-wrap items-center rounded-lg border border-slate-200 bg-slate-50 p-0.5 gap-0.5">
+                    <button
+                      @click="emit('run-stack-action', container.project_id!, 'up')"
+                      :disabled="!!stackActionLoading?.[container.project_id!] || !projectFileAccess?.available"
+                      class="inline-flex items-center gap-1 rounded px-2.5 py-1 text-xs font-medium text-emerald-700 hover:bg-emerald-50 transition-colors disabled:opacity-50 cursor-pointer"
+                      title="docker compose up -d"
+                    >
+                      <Play class="h-3 w-3 fill-current" />
+                      <span>Up</span>
+                    </button>
 
-                  <button
-                    @click="emit('run-stack-action', container.project_id!, 'up')"
-                    :disabled="!!stackActionLoading?.[container.project_id!] || !projectFileAccess?.available"
-                    class="cyber-btn-secondary text-xs flex items-center gap-1 text-emerald-600 hover:border-emerald-500/60 hover:bg-emerald-50/30"
-                    title="docker compose up -d"
-                  >
-                    <Play class="h-3 w-3 fill-current" />
-                    <span>Stack Up</span>
-                  </button>
+                    <button
+                      @click="emit('run-stack-action', container.project_id!, 'down')"
+                      :disabled="!!stackActionLoading?.[container.project_id!] || !projectFileAccess?.available"
+                      class="inline-flex items-center gap-1 rounded px-2.5 py-1 text-xs font-medium text-amber-700 hover:bg-amber-50 transition-colors disabled:opacity-50 cursor-pointer"
+                      title="docker compose down"
+                    >
+                      <Square class="h-3 w-3 fill-current" />
+                      <span>Down</span>
+                    </button>
 
-                  <button
-                    @click="emit('run-stack-action', container.project_id!, 'down')"
-                    :disabled="!!stackActionLoading?.[container.project_id!] || !projectFileAccess?.available"
-                    class="cyber-btn-secondary text-xs flex items-center gap-1 text-amber-600 hover:border-amber-500/60 hover:bg-amber-50/30"
-                    title="docker compose down"
-                  >
-                    <Square class="h-3 w-3 fill-current" />
-                    <span>Stack Down</span>
-                  </button>
-
-                  <button
-                    @click="emit('run-stack-action', container.project_id!, 'restart')"
-                    :disabled="!!stackActionLoading?.[container.project_id!] || !projectFileAccess?.available"
-                    class="cyber-btn-secondary text-xs flex items-center gap-1 text-cyan-700 hover:border-cyan-500/60 hover:bg-cyan-50/30"
-                    title="docker compose restart"
-                  >
-                    <RotateCcw class="h-3 w-3" :class="stackActionLoading?.[container.project_id!] ? 'animate-spin' : ''" />
-                    <span>Restart</span>
-                  </button>
+                    <button
+                      @click="emit('run-stack-action', container.project_id!, 'restart')"
+                      :disabled="!!stackActionLoading?.[container.project_id!] || !projectFileAccess?.available"
+                      class="inline-flex items-center gap-1 rounded px-2.5 py-1 text-xs font-medium text-cyan-700 hover:bg-cyan-50 transition-colors disabled:opacity-50 cursor-pointer"
+                      title="docker compose restart"
+                    >
+                      <RotateCcw class="h-3 w-3" :class="stackActionLoading?.[container.project_id!] ? 'animate-spin' : ''" />
+                      <span>Restart</span>
+                    </button>
+                  </div>
 
                   <button
                     @click="emit('deploy-stack', container.project_id!, container.project_name || container.name)"
                     :disabled="!!stackActionLoading?.[container.project_id!] || !projectFilesWritable"
-                    class="cyber-btn-secondary text-xs flex items-center gap-1 text-violet-300 hover:border-violet-500/60 hover:bg-violet-950/30"
+                    class="cyber-btn-secondary text-xs flex items-center gap-1 text-indigo-700 hover:border-indigo-400 hover:bg-indigo-50"
                     title="Git pull & docker compose up -d --build"
                   >
-                    <Rocket class="h-3 w-3 text-violet-400" />
+                    <Rocket class="h-3 w-3 text-indigo-600" />
                     <span>Deploy / Pull</span>
                   </button>
 
@@ -1226,7 +1241,7 @@ function onBackdropClick(e: MouseEvent) {
                   </button>
 
                   <button
-                    v-if="container.project_name !== 'docktun'"
+                    v-if="container.project_name?.toLowerCase() !== 'docktun'"
                     @click="emit('delete-stack', container.project_id!, container.project_name || container.name, container.project_path)"
                     :disabled="!!stackActionLoading?.[container.project_id!]"
                     class="cyber-btn-secondary text-xs flex items-center gap-1 text-rose-600 hover:border-rose-400 hover:bg-rose-50/50"
@@ -1235,60 +1250,20 @@ function onBackdropClick(e: MouseEvent) {
                     <Trash2 class="h-3 w-3" />
                     <span>Delete Stack</span>
                   </button>
-
-                  <button
-                    @click="copyToClipboard('compose-yaml', composeContent)"
-                    :disabled="!composeContent"
-                    class="cyber-btn-secondary text-xs flex items-center gap-1"
-                    title="Copy Compose YAML to clipboard"
-                  >
-                    <Check v-if="copiedKey === 'compose-yaml'" class="h-3 w-3 text-emerald-600" />
-                    <Copy v-else class="h-3 w-3" />
-                    <span>{{ copiedKey === 'compose-yaml' ? 'Copied' : 'Copy YAML' }}</span>
-                  </button>
-
-                  <router-link
-                    to="/projects"
-                    class="cyber-btn-secondary text-xs flex items-center gap-1 text-slate-700"
-                    title="Open compose revisions & rollback history"
-                  >
-                    <History class="h-3 w-3 text-indigo-600" />
-                    <span>Revisions &amp; History</span>
-                  </router-link>
-
-                  <button
-                    @click="emit('save-compose', false)"
-                    :disabled="composeSaving || composeLoading || !composeEditor?.loaded || !projectFilesWritable"
-                    class="cyber-btn text-xs flex items-center gap-1 text-cyan-700 border-cyan-600 bg-cyan-50/40 hover:bg-cyan-100/50"
-                    title="Save edits to docker-compose.yml"
-                  >
-                    <Save class="h-3 w-3" />
-                    <span>Save YAML</span>
-                  </button>
-
-                  <button
-                    @click="emit('save-compose', true)"
-                    :disabled="composeSaving || composeLoading || !composeEditor?.loaded || !projectFilesWritable"
-                    class="cyber-btn text-xs flex items-center gap-1 text-emerald-700 border-emerald-600 bg-emerald-50/40 hover:bg-emerald-100/50"
-                    title="Save edits and recreate stack containers"
-                  >
-                    <RotateCcw class="h-3 w-3" :class="composeSaving ? 'animate-spin' : ''" />
-                    <span>Save & Recreate Stack</span>
-                  </button>
                 </div>
               </div>
 
               <!-- Collapsible Git Continuous Deployment Configuration -->
               <div class="rounded-lg border border-slate-200 bg-slate-50/70 p-3 text-xs space-y-2">
                 <div class="flex items-center justify-between cursor-pointer" @click="showGitSettings = !showGitSettings">
-                  <div class="flex items-center gap-2">
-                    <GitBranch class="h-3.5 w-3.5 text-violet-400" />
+                  <div class="flex items-center gap-2 min-w-0">
+                    <GitBranch class="h-3.5 w-3.5 text-indigo-600 shrink-0" />
                     <span class="font-semibold text-slate-800">Git Repository & Auto-Deploy</span>
-                    <span v-if="currentProject?.repo_url" class="rounded bg-violet-950/80 border border-violet-800/60 px-1.5 py-0.2 font-mono text-[10px] text-violet-300 truncate max-w-xs">
+                    <span v-if="currentProject?.repo_url" class="rounded bg-indigo-50 border border-indigo-200 px-1.5 py-0.2 font-mono text-[10px] text-indigo-700 truncate max-w-xs">
                       {{ currentProject.repo_url }}
                     </span>
                   </div>
-                  <span class="text-[11px] text-slate-500 font-mono">{{ showGitSettings ? 'Hide ▲' : 'Configure Git ▼' }}</span>
+                  <span class="text-[11px] text-slate-500 font-mono shrink-0">{{ showGitSettings ? 'Hide ▲' : 'Configure Git ▼' }}</span>
                 </div>
 
                 <div v-if="showGitSettings && currentProject" class="pt-2 border-t border-slate-200 space-y-2.5">
@@ -1317,6 +1292,64 @@ function onBackdropClick(e: MouseEvent) {
                     </div>
                   </div>
                 </div>
+              </div>
+            </div>
+
+            <!-- YAML Editor Toolbar -->
+            <div class="flex flex-wrap items-center justify-between gap-2">
+              <div class="flex items-center gap-2 text-xs">
+                <span v-if="composeLoading" class="inline-flex items-center gap-1.5 text-slate-500">
+                  <RotateCcw class="h-3 w-3 animate-spin text-cyan-600" />
+                  <span>Loading Compose YAML…</span>
+                </span>
+                <span v-else-if="composeMsg" class="font-medium" :class="composeEditor?.error ? 'text-red-600' : 'text-emerald-600'">
+                  {{ composeMsg }}
+                </span>
+                <span v-else class="text-slate-500 font-mono text-[11px]">
+                  {{ composeFilename || 'docker-compose.yml' }}
+                </span>
+              </div>
+
+              <div class="flex flex-wrap items-center gap-1.5">
+                <button
+                  @click="copyToClipboard('compose-yaml', composeContent)"
+                  :disabled="!composeContent"
+                  class="cyber-btn-secondary text-xs flex items-center gap-1"
+                  title="Copy Compose YAML to clipboard"
+                >
+                  <Check v-if="copiedKey === 'compose-yaml'" class="h-3 w-3 text-emerald-600" />
+                  <Copy v-else class="h-3 w-3" />
+                  <span>{{ copiedKey === 'compose-yaml' ? 'Copied' : 'Copy YAML' }}</span>
+                </button>
+
+                <router-link
+                  to="/settings?tab=stacks"
+                  class="cyber-btn-secondary text-xs flex items-center gap-1 text-slate-700"
+                  title="Open compose revisions & rollback history"
+                >
+                  <History class="h-3 w-3 text-indigo-600" />
+                  <span>Revisions</span>
+                </router-link>
+
+                <button
+                  @click="emit('save-compose', false)"
+                  :disabled="composeSaving || composeLoading || !composeEditor?.loaded || !projectFilesWritable"
+                  class="cyber-btn text-xs flex items-center gap-1 text-cyan-700 border-cyan-600 bg-cyan-50/40 hover:bg-cyan-100/50"
+                  title="Save edits to docker-compose.yml"
+                >
+                  <Save class="h-3 w-3" />
+                  <span>Save YAML</span>
+                </button>
+
+                <button
+                  @click="emit('save-compose', true)"
+                  :disabled="composeSaving || composeLoading || !composeEditor?.loaded || !projectFilesWritable"
+                  class="cyber-btn text-xs flex items-center gap-1 text-emerald-700 border-emerald-600 bg-emerald-50/40 hover:bg-emerald-100/50"
+                  title="Save edits and recreate stack containers"
+                >
+                  <RotateCcw class="h-3 w-3" :class="composeSaving ? 'animate-spin' : ''" />
+                  <span>Save & Recreate Stack</span>
+                </button>
               </div>
             </div>
 
@@ -1404,6 +1437,7 @@ function onBackdropClick(e: MouseEvent) {
           v-else-if="activeTab === 'exec'"
           :container-id="container.id"
           :container-name="container.name"
+          :running="container.running"
         />
 
         <!-- ============================================== -->

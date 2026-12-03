@@ -9,7 +9,9 @@ import {
   Server,
   Play,
   Code2,
-  Layers
+  Layers,
+  RotateCcw,
+  Plus
 } from 'lucide-vue-next'
 import StackGroupRow, { type ContainerGroup } from './StackGroupRow.vue'
 import ContainerTableRow, { type ContainerRowItem } from './ContainerTableRow.vue'
@@ -27,6 +29,7 @@ const props = defineProps<{
   selectedContainerIds: Record<string, boolean>
   collapsedStacks: Record<string, boolean>
   isFilterActive?: boolean
+  loading?: boolean
   actionLoading?: Record<string, string | boolean>
   stackActionLoading?: Record<number, boolean>
   checkingSingleUpdate?: Record<string, boolean>
@@ -41,6 +44,7 @@ const emit = defineEmits<{
   (e: 'expand-all-stacks'): void
   (e: 'collapse-all-stacks'): void
   (e: 'action', container: ContainerRowItem, action: 'start' | 'stop' | 'restart'): void
+  (e: 'remove', container: ContainerRowItem): void
   (e: 'stack-action', projectId: number, action: 'up' | 'down' | 'restart'): void
   (e: 'open-compose', group: ContainerGroup): void
   (e: 'deploy-stack', projectId: number, name: string): void
@@ -49,6 +53,8 @@ const emit = defineEmits<{
   (e: 'open-inspector', container: ContainerRowItem, tab?: 'overview' | 'access' | 'compose' | 'env' | 'files' | 'logs' | 'exec' | 'inspect'): void
   (e: 'check-update', container: ContainerRowItem): void
   (e: 'confirm-update', container: ContainerRowItem): void
+  (e: 'reset-filters'): void
+  (e: 'launch'): void
 }>()
 
 export type SortField = 'name' | 'image' | 'ports' | 'exposure' | 'ingress' | 'cpu' | 'memory' | 'uptime'
@@ -333,6 +339,7 @@ const summaryText = computed(() => {
                   :updating-container="updatingContainer"
                   @toggle-select="(id, sel) => emit('toggle-select', id, sel)"
                   @action="(c, a) => emit('action', c, a)"
+                  @remove="(c) => emit('remove', c)"
                   @open-inspector="(c, tab) => emit('open-inspector', c, tab)"
                   @check-update="(c) => emit('check-update', c)"
                   @confirm-update="(c) => emit('confirm-update', c)"
@@ -344,28 +351,60 @@ const summaryText = computed(() => {
           <!-- Mode B: Flat List of Containers -->
           <template v-else>
             <ContainerTableRow
-              v-for="container in sortedFlatContainers"
+              v-for="(container, idx) in sortedFlatContainers"
               :key="container.id"
               :container="container"
               :is-selected="Boolean(selectedContainerIds[container.id])"
               :is-stack-child="false"
+              :is-last-child="idx === sortedFlatContainers.length - 1"
               :action-loading="actionLoading"
               :checking-single-update="checkingSingleUpdate"
               :updating-container="updatingContainer"
               @toggle-select="(id, sel) => emit('toggle-select', id, sel)"
               @action="(c, a) => emit('action', c, a)"
+              @remove="(c) => emit('remove', c)"
               @open-inspector="(c, tab) => emit('open-inspector', c, tab)"
               @check-update="(c) => emit('check-update', c)"
               @confirm-update="(c) => emit('confirm-update', c)"
             />
           </template>
 
+          <!-- Loading state when initial load is in progress -->
+          <tr v-if="loading && ((groupByStack && displayGroups.length === 0) || (!groupByStack && flatContainers.length === 0))">
+            <td colspan="8" class="py-12 text-center text-slate-500">
+              <RotateCcw class="mx-auto h-6 w-6 text-cyan-600 animate-spin mb-2" />
+              <p class="text-sm font-medium text-slate-700">Loading containers &amp; stacks…</p>
+              <p class="mt-1 text-xs text-slate-500">Querying Docker daemon and compose projects.</p>
+            </td>
+          </tr>
+
           <!-- Empty state when no rows -->
-          <tr v-if="(groupByStack && displayGroups.length === 0) || (!groupByStack && flatContainers.length === 0)">
+          <tr v-else-if="(groupByStack && displayGroups.length === 0) || (!groupByStack && flatContainers.length === 0)">
             <td colspan="8" class="py-12 text-center text-slate-500">
               <Server class="mx-auto h-8 w-8 text-slate-400 mb-2" />
-              <p class="text-sm font-medium text-slate-700">No containers match the current filter.</p>
-              <p class="mt-1 text-xs text-slate-500">Try adjusting your search terms or status filters.</p>
+              <template v-if="isFilterActive">
+                <p class="text-sm font-medium text-slate-700">No containers match the current filter.</p>
+                <p class="mt-1 text-xs text-slate-500">Try adjusting your search terms or status filters.</p>
+                <button
+                  type="button"
+                  @click="emit('reset-filters')"
+                  class="mt-3 cyber-btn-secondary text-xs"
+                >
+                  Reset Filters
+                </button>
+              </template>
+              <template v-else>
+                <p class="text-sm font-medium text-slate-700">No application containers found.</p>
+                <p class="mt-1 text-xs text-slate-500">Deploy a Compose stack, pick an App Template, or run a Docker container to get started.</p>
+                <button
+                  type="button"
+                  @click="emit('launch')"
+                  class="mt-3 cyber-btn inline-flex items-center gap-1.5 text-xs text-cyan-700 border-cyan-500/50 bg-cyan-50/40 hover:bg-cyan-100/60"
+                >
+                  <Plus class="h-3.5 w-3.5 text-cyan-600" />
+                  <span>Deploy / Launch</span>
+                </button>
+              </template>
             </td>
           </tr>
         </tbody>

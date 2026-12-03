@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { useClipboardFeedback } from '../../../composables/useClipboardFeedback'
-import { ref, watch } from 'vue'
+import { nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import { Terminal, X, Copy, Check } from 'lucide-vue-next'
 
 interface ModalData {
@@ -20,12 +20,29 @@ const emit = defineEmits<{
 }>()
 
 const copied = ref(false)
+const outputContainerRef = ref<HTMLElement | null>(null)
 
 const outputClipboard = useClipboardFeedback<boolean>(key => { copied.value = key === true })
 watch(() => props.modal, () => outputClipboard.reset())
+watch(
+  () => props.modal.lines?.length,
+  async () => {
+    await nextTick()
+    if (outputContainerRef.value) {
+      outputContainerRef.value.scrollTop = outputContainerRef.value.scrollHeight
+    }
+  }
+)
 function copyLogs() {
   return outputClipboard.copy(true, (props.modal.lines || []).join('\n'))
 }
+
+function onKeyDown(e: KeyboardEvent) {
+  if (e.key === 'Escape') emit('close')
+}
+
+onMounted(() => window.addEventListener('keydown', onKeyDown))
+onUnmounted(() => window.removeEventListener('keydown', onKeyDown))
 
 let backdropMouseDown = false
 
@@ -48,12 +65,15 @@ function onBackdropClick(e: MouseEvent) {
 
 <template>
   <div
-    class="fixed inset-0 z-50 flex items-center justify-center bg-slate-50/85 p-4 backdrop-blur-md"
+    class="fixed inset-0 z-[60] flex items-center justify-center bg-slate-900/45 p-4 backdrop-blur-xs"
     @mousedown="onBackdropMouseDown"
     @click="onBackdropClick"
   >
     <div
-      class="w-full max-w-3xl rounded-xl border border-slate-300 bg-white p-6 shadow-sm space-y-4"
+      class="w-full max-w-3xl rounded-xl border border-slate-200 bg-white p-6 shadow-xl space-y-4"
+      role="dialog"
+      aria-modal="true"
+      aria-label="Stack command output"
       @mousedown.stop
       @mouseup.stop
       @click.stop
@@ -88,7 +108,7 @@ function onBackdropClick(e: MouseEvent) {
         </div>
       </div>
 
-      <div class="max-h-96 overflow-y-auto rounded-lg border border-slate-200 bg-slate-50 p-4 font-mono text-xs leading-relaxed text-slate-700 shadow-inner">
+      <div ref="outputContainerRef" class="max-h-96 overflow-y-auto rounded-lg border border-slate-200 bg-slate-50 p-4 font-mono text-xs leading-relaxed text-slate-700 shadow-inner">
         <div v-for="(line, idx) in modal.lines" :key="idx" class="whitespace-pre-wrap break-all">{{ line }}</div>
         <div v-if="!modal.done" class="text-cyan-600 animate-pulse mt-2">&rarr; Running docker-compose command...</div>
       </div>

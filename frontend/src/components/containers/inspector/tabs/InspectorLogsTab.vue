@@ -3,6 +3,7 @@ import { ref, computed, onMounted, onUnmounted, watch } from 'vue'
 import { ScrollText, RotateCcw, Search, Check, Copy, Download, Trash2 } from 'lucide-vue-next'
 import { createAsyncScope, createSerialPoller } from '../../../../lib/async-lifecycle.mjs'
 import { useApi } from '../../../../composables/useApi'
+import { useClipboardFeedback } from '../../../../composables/useClipboardFeedback'
 
 const props = defineProps<{
   containerId: string
@@ -13,6 +14,7 @@ const props = defineProps<{
 const { apiFetch } = useApi()
 
 const modalLogsText = ref('')
+const modalLogsError = ref('')
 const modalLogsLoading = ref(false)
 const modalLogsTail = ref(200)
 const modalLogsWrap = ref(true)
@@ -21,7 +23,10 @@ const modalLogsTimestamps = ref(false)
 const modalLogsFilter = ref('')
 const copiedLogs = ref(false)
 const logScope = createAsyncScope()
-let copyTimer: ReturnType<typeof setTimeout> | undefined
+const logsClipboard = useClipboardFeedback<string>(
+  key => { copiedLogs.value = Boolean(key) },
+  message => { modalLogsError.value = message }
+)
 const logPoller = createSerialPoller(async (pollCurrent: () => boolean) => {
   await loadLogs(pollCurrent)
 }, 3000)
@@ -52,9 +57,14 @@ async function loadLogs(pollCurrent = () => true) {
     const res = await apiFetch<{ logs: string }>(
       `/api/docker/containers/${containerId}/logs?tail=${modalLogsTail.value}&timestamps=${modalLogsTimestamps.value}`
     )
-    if (current() && pollCurrent()) modalLogsText.value = res.logs || 'No logs recorded.'
+    if (current() && pollCurrent()) {
+      modalLogsError.value = ''
+      modalLogsText.value = res.logs || ''
+    }
   } catch (error: any) {
-    if (current() && pollCurrent()) modalLogsText.value = 'Failed to load logs: ' + error.message
+    if (current() && pollCurrent()) {
+      modalLogsError.value = 'Failed to load logs: ' + (error.message || 'Unknown error')
+    }
   } finally {
     if (current() && pollCurrent()) modalLogsLoading.value = false
   }
@@ -64,20 +74,9 @@ function fetchModalLogs() {
   return loadLogs()
 }
 
-async function copyLogs() {
+function copyLogs() {
   if (!filteredModalLogs.value) return
-  const current = logScope.capture()
-  try {
-    await navigator.clipboard.writeText(filteredModalLogs.value)
-    if (!current()) return
-    copiedLogs.value = true
-    if (copyTimer) clearTimeout(copyTimer)
-    copyTimer = setTimeout(() => {
-      copiedLogs.value = false
-    }, 2000)
-  } catch (e) {
-    console.error('Failed to copy logs:', e)
-  }
+  return logsClipboard.copy('logs', filteredModalLogs.value)
 }
 
 function downloadLogs() {
@@ -96,6 +95,7 @@ function downloadLogs() {
 function clearLogsView() {
   logScope.invalidate()
   modalLogsLoading.value = false
+  modalLogsError.value = ''
   modalLogsText.value = ''
 }
 
@@ -111,7 +111,9 @@ watch(
   () => {
     logPoller.stop()
     logScope.invalidate()
+    logsClipboard.reset()
     modalLogsText.value = ''
+    modalLogsError.value = ''
     copiedLogs.value = false
     modalLogsLoading.value = false
     if (props.containerId) {
@@ -129,7 +131,6 @@ onMounted(() => {
 onUnmounted(() => {
   logScope.dispose()
   logPoller.stop()
-  if (copyTimer) clearTimeout(copyTimer)
 })
 
 </script>
@@ -142,8 +143,8 @@ onUnmounted(() => {
           <ScrollText class="h-4 w-4 text-cyan-600" />
           <span class="text-sm font-bold text-slate-900 font-mono">{{ containerName }}</span>
           <span class="rounded bg-slate-100 px-2 py-0.5 text-[10px] text-slate-600 font-mono">{{ containerImage }}</span>
-          <span class="inline-flex items-center gap-1 rounded bg-emerald-50/60 border border-emerald-800/50 px-2 py-0.5 text-[10px] text-emerald-600 font-medium">
-            <span class="h-1.5 w-1.5 rounded-full bg-emerald-400 animate-pulse"></span>
+          <span class="inline-flex items-center gap-1 rounded bg-emerald-50 border border-emerald-200 px-2 py-0.5 text-[10px] text-emerald-700 font-medium">
+            <span class="h-1.5 w-1.5 rounded-full bg-emerald-500 animate-pulse"></span>
             Isolated Service Logs
           </span>
         </div>
@@ -181,6 +182,7 @@ onUnmounted(() => {
 
         <button
           @click="copyLogs"
+          :disabled="!filteredModalLogs"
           class="cyber-btn-secondary text-xs flex items-center gap-1"
           title="Copy logs"
         >
@@ -243,12 +245,21 @@ onUnmounted(() => {
       </button>
     </div>
 
+    <!-- Error Banner -->
+    <div
+      v-if="modalLogsError"
+      role="alert"
+      class="rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-700 font-medium"
+    >
+      {{ modalLogsError }}
+    </div>
+
     <!-- Terminal Output Box -->
     <div
       class="max-h-[58vh] overflow-y-auto rounded-lg border border-slate-200 bg-slate-50 p-4 font-mono text-xs leading-5 text-slate-700"
     >
-      <div v-if="modalLogsLoading" class="text-slate-500 flex items-center gap-2">
-        <RotateCcw class="h-3.5 w-3.5 animate-spin" /> Fetching latest logs for {{ containerName }}…
+      <div v-if="modalLogsLoading && !modalLogsText" class="text-slate-500 flex items-center gap-2 py-4 justify-center">
+        <RotateCcw class="h-3.5 w-3.5 animate-spin text-cyan-600" /> Fetching latest logs for {{ containerName }}…
       </div>
       <div v-else-if="!filteredModalLogs" class="text-slate-500 text-center py-6">
         {{ modalLogsFilter ? 'No lines matching filter query.' : 'No logs recorded for this service container.' }}

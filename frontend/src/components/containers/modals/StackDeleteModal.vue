@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { onMounted, onUnmounted } from 'vue'
 import { Trash2, RotateCcw } from 'lucide-vue-next'
 
 interface StackDeleteData {
@@ -7,7 +8,7 @@ interface StackDeleteData {
   path?: string
 }
 
-defineProps<{
+const props = defineProps<{
   modal: StackDeleteData
   deleteDown: boolean
   removeFiles: boolean
@@ -41,16 +42,26 @@ function onBackdropClick(e: MouseEvent) {
   }
   backdropMouseDown = false
 }
+
+function onKeyDown(e: KeyboardEvent) {
+  if (e.key === 'Escape' && !props.loading) emit('close')
+}
+
+onMounted(() => window.addEventListener('keydown', onKeyDown))
+onUnmounted(() => window.removeEventListener('keydown', onKeyDown))
 </script>
 
 <template>
   <div
-    class="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 p-4 backdrop-blur-xs"
+    class="fixed inset-0 z-[60] flex items-center justify-center bg-slate-900/50 p-4 backdrop-blur-xs"
     @mousedown="onBackdropMouseDown"
     @click="onBackdropClick"
   >
     <div
       class="w-full max-w-md rounded-xl border border-rose-200 bg-white p-6 shadow-xl space-y-4"
+      role="dialog"
+      aria-modal="true"
+      aria-label="Delete stack confirmation"
       @mousedown.stop
       @mouseup.stop
       @click.stop

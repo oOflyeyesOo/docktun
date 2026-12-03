@@ -1,13 +1,18 @@
 <script setup lang="ts">
-import { ref, watch } from 'vue'
+import { ref, computed, watch } from 'vue'
 import { Terminal, RotateCcw, Play, Check, Copy, Trash2 } from 'lucide-vue-next'
 import { useApi } from '../../../../composables/useApi'
 import { useClipboardFeedback } from '../../../../composables/useClipboardFeedback'
 
-const props = defineProps<{
+const props = withDefaults(defineProps<{
   containerId: string
   containerName: string
-}>()
+  running?: boolean
+}>(), {
+  running: true,
+})
+
+const isRunning = computed(() => props.running !== false)
 
 const { apiFetch } = useApi()
 
@@ -36,7 +41,7 @@ watch(() => props.containerId, () => {
 
 async function runContainerExec() {
   const targetId = props.containerId
-  if (!targetId || !execCmd.value.trim() || execLoading.value) return
+  if (!targetId || !isRunning.value || !execCmd.value.trim() || execLoading.value) return
   const cmd = execCmd.value.trim()
   execLoading.value = true
   execOutput.value = `// EXECUTING: ${cmd}...\n`
@@ -65,11 +70,7 @@ async function runContainerExec() {
     execOutput.value = `ERROR: ${err.message || err}`
     execExitCode.value = 1
   } finally {
-    if (props.containerId === targetId) {
-      execLoading.value = false
-    } else {
-      execLoading.value = false
-    }
+    execLoading.value = false
   }
 }
 
@@ -132,11 +133,20 @@ function clearOutput() {
           v-for="preset in presets"
           :key="preset"
           @click="runPreset(preset)"
-          class="rounded bg-white border border-slate-200 px-2 py-0.5 text-[11px] text-slate-700 hover:border-cyan-700 hover:text-cyan-700 transition cursor-pointer"
+          :disabled="execLoading || !isRunning"
+          class="rounded bg-white border border-slate-200 px-2 py-0.5 text-[11px] text-slate-700 hover:border-cyan-600 hover:text-cyan-700 transition cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
         >
           {{ preset }}
         </button>
       </div>
+    </div>
+
+    <div
+      v-if="!isRunning"
+      role="status"
+      class="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-800"
+    >
+      Container is currently stopped. Start the container to run interactive exec commands.
     </div>
 
     <!-- Command Input Bar -->
@@ -150,27 +160,18 @@ function clearOutput() {
           @keydown.down.prevent="onHistoryDown"
           placeholder="Enter command to run (e.g. ls -la, cat /etc/resolv.conf, curl localhost)..."
           class="cyber-input w-full pl-8 font-mono text-xs text-slate-900"
-          :disabled="execLoading"
+          :disabled="execLoading || !isRunning"
         />
       </div>
 
       <button
         @click="runContainerExec"
-        :disabled="execLoading || !execCmd.trim()"
+        :disabled="execLoading || !isRunning || !execCmd.trim()"
         class="cyber-btn flex items-center gap-1.5 text-xs text-cyan-700 border-cyan-600 bg-cyan-50/40 hover:bg-cyan-100/50"
       >
         <RotateCcw v-if="execLoading" class="h-3.5 w-3.5 animate-spin" />
         <Play v-else class="h-3.5 w-3.5 fill-current" />
         <span>{{ execLoading ? 'Running...' : 'Execute' }}</span>
-      </button>
-
-      <button
-        @click="clearOutput"
-        :disabled="!execOutput"
-        class="cyber-btn-secondary text-xs"
-        title="Clear Output"
-      >
-        Clear Output
       </button>
     </div>
 
@@ -182,7 +183,7 @@ function clearOutput() {
           <span
             v-if="execExitCode !== null"
             class="rounded px-2 py-0.5 text-[10px] font-bold"
-            :class="execExitCode === 0 ? 'bg-emerald-50 text-emerald-600 border border-emerald-800' : 'bg-rose-50 text-rose-600 border border-rose-800'"
+            :class="execExitCode === 0 ? 'bg-emerald-50 text-emerald-700 border border-emerald-200' : 'bg-rose-50 text-rose-700 border border-rose-200'"
           >
             Exit Code: {{ execExitCode }}
           </span>

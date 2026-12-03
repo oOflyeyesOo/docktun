@@ -15,10 +15,13 @@ import {
   Check,
   Copy,
   ExternalLink,
+  Shield,
   ShieldCheck,
   Globe,
   ArrowUpCircle,
-  Network
+  Network,
+  Trash2,
+  Sliders
 } from 'lucide-vue-next'
 import ContainerSparklineGauge from './ContainerSparklineGauge.vue'
 import { hasLocalWebLink, localAddress } from '../../../lib/containerPorts.mjs'
@@ -66,6 +69,7 @@ const emit = defineEmits<{
   (e: 'open-inspector', container: ContainerRowItem, tab?: 'overview' | 'access' | 'compose' | 'env' | 'files' | 'logs' | 'exec' | 'inspect'): void
   (e: 'check-update', container: ContainerRowItem): void
   (e: 'confirm-update', container: ContainerRowItem): void
+  (e: 'remove', container: ContainerRowItem): void
 }>()
 
 const copied = ref(false)
@@ -143,7 +147,8 @@ function handleMenuAction(action: () => void) {
             <button
               type="button"
               @click="copyId"
-              class="opacity-0 group-hover:opacity-100 text-slate-400 hover:text-slate-600 transition-opacity p-0.5 cursor-pointer"
+              class="text-slate-400 hover:text-slate-600 transition-opacity p-0.5 cursor-pointer focus:opacity-100"
+              :class="copied ? 'opacity-100' : 'opacity-0 group-hover:opacity-100'"
               :title="`Copy ID: ${container.id}`"
             >
               <Check v-if="copied" class="h-3 w-3 text-emerald-600" />
@@ -206,9 +211,9 @@ function handleMenuAction(action: () => void) {
     <td class="py-2.5 px-3 max-w-[160px]">
       <div class="flex items-center gap-1.5 flex-wrap">
         <template v-if="container.ports && container.ports.trim()">
-          <!-- Web link if HTTP web port published -->
+          <!-- Web link if HTTP web port published and container is running -->
           <a
-            v-if="hasLocalWebLink(container.ports)"
+            v-if="container.running && hasLocalWebLink(container.ports)"
             :href="localAddress(container)"
             target="_blank"
             rel="noopener noreferrer"
@@ -220,7 +225,8 @@ function handleMenuAction(action: () => void) {
           </a>
           <span
             v-else
-            class="inline-flex items-center rounded-md bg-slate-100 border border-slate-200/70 px-1.5 py-0.5 font-mono text-[10px] text-slate-600 truncate max-w-[150px]"
+            class="inline-flex items-center rounded-md bg-slate-100 border border-slate-200/70 px-1.5 py-0.5 font-mono text-[10px] truncate max-w-[150px]"
+            :class="container.running ? 'text-slate-600' : 'text-slate-400'"
             :title="container.ports"
           >
             {{ container.ports }}
@@ -247,6 +253,18 @@ function handleMenuAction(action: () => void) {
           <ExternalLink class="h-2 w-2 text-emerald-600/70 shrink-0" />
         </a>
 
+        <!-- Private Exposure (Tailscale / WireGuard) -->
+        <button
+          v-else-if="container.exposure_mode === 'private'"
+          type="button"
+          @click="emit('open-inspector', container, 'access')"
+          class="inline-flex items-center gap-1 rounded-full bg-violet-50 border border-violet-200 px-2 py-0.5 text-[10px] font-semibold text-violet-700 hover:bg-violet-100 transition-colors cursor-pointer shadow-2xs"
+          :title="`Private exposure (${container.private_type || 'mesh'}). Click to configure`"
+        >
+          <Shield class="h-2.5 w-2.5 text-violet-600 shrink-0" />
+          <span class="truncate">{{ container.private_type || 'Private' }}</span>
+        </button>
+
         <!-- Zero Trust Protected (shown alongside if public or standalone) -->
         <button
           v-if="container.zero_trust_enabled"
@@ -261,7 +279,7 @@ function handleMenuAction(action: () => void) {
 
         <!-- Connected to Cloudflare bridge -->
         <button
-          v-else-if="container.connected_to_cloudflared && container.exposure_mode !== 'public'"
+          v-else-if="container.connected_to_cloudflared && container.exposure_mode !== 'public' && container.exposure_mode !== 'private'"
           type="button"
           @click="emit('open-inspector', container, 'access')"
           class="inline-flex items-center gap-1 rounded-full bg-cyan-50 border border-cyan-200 px-2 py-0.5 text-[10px] font-medium text-cyan-700 hover:bg-cyan-100 transition-colors cursor-pointer shadow-2xs"
@@ -273,10 +291,10 @@ function handleMenuAction(action: () => void) {
 
         <!-- Internal / Unexposed -->
         <button
-          v-else-if="container.exposure_mode !== 'public' && !container.zero_trust_enabled"
+          v-else-if="container.exposure_mode !== 'public' && container.exposure_mode !== 'private' && !container.zero_trust_enabled"
           type="button"
           @click="emit('open-inspector', container, 'access')"
-          class="rounded bg-slate-100 hover:bg-slate-200/70 px-1.5 py-0.5 text-[10px] text-slate-500 hover:text-slate-700 font-medium transition-colors cursor-pointer"
+          class="rounded bg-slate-100 hover:bg-slate-200/70 px-1.5 py-0.5 text-[10px] text-slate-600 hover:text-slate-800 font-medium transition-colors cursor-pointer"
           title="Internal only. Click to configure ingress exposure"
         >
           Internal
@@ -307,20 +325,22 @@ function handleMenuAction(action: () => void) {
           type="button"
           @click="emit('action', container, 'start')"
           :disabled="!!actionLoading?.[container.id]"
-          class="rounded p-1 text-emerald-600 hover:bg-emerald-50 hover:text-emerald-700 transition-colors cursor-pointer"
-          title="Start container"
+          class="rounded p-1 text-emerald-600 hover:bg-emerald-50 hover:text-emerald-700 transition-colors cursor-pointer disabled:opacity-50"
+          :title="actionLoading?.[container.id] ? 'Action in progress…' : 'Start container'"
         >
-          <Play class="h-3.5 w-3.5 fill-current" />
+          <RotateCcw v-if="actionLoading?.[container.id]" class="h-3.5 w-3.5 animate-spin" />
+          <Play v-else class="h-3.5 w-3.5 fill-current" />
         </button>
         <button
           v-else
           type="button"
           @click="emit('action', container, 'stop')"
           :disabled="!!actionLoading?.[container.id]"
-          class="rounded p-1 text-slate-400 hover:bg-amber-50 hover:text-amber-600 transition-colors cursor-pointer"
-          title="Stop container"
+          class="rounded p-1 text-slate-500 hover:bg-amber-50 hover:text-amber-600 transition-colors cursor-pointer disabled:opacity-50"
+          :title="actionLoading?.[container.id] ? 'Action in progress…' : 'Stop container'"
         >
-          <Square class="h-3.5 w-3.5 fill-current" />
+          <RotateCcw v-if="actionLoading?.[container.id]" class="h-3.5 w-3.5 animate-spin text-amber-600" />
+          <Square v-else class="h-3.5 w-3.5 fill-current" />
         </button>
 
         <!-- Logs Shortcut -->
@@ -364,13 +384,25 @@ function handleMenuAction(action: () => void) {
 
           <div
             v-if="showMenu"
-            class="absolute right-0 top-full mt-1 z-50 w-44 rounded-lg border border-slate-200 bg-white py-1 shadow-lg text-left"
+            class="absolute right-0 z-50 w-44 rounded-lg border border-slate-200 bg-white py-1 shadow-lg text-left"
+            :class="isLastChild ? 'bottom-full mb-1' : 'top-full mt-1'"
           >
+            <!-- Open Inspector -->
+            <button
+              type="button"
+              @click="handleMenuAction(() => emit('open-inspector', container, 'overview'))"
+              class="w-full flex items-center gap-2 px-3 py-1.5 text-xs text-slate-700 hover:bg-slate-50 transition-colors cursor-pointer"
+            >
+              <Sliders class="h-3.5 w-3.5 text-cyan-600" />
+              <span>Control Center</span>
+            </button>
+
             <!-- Restart -->
             <button
               type="button"
               @click="handleMenuAction(() => emit('action', container, 'restart'))"
-              class="w-full flex items-center gap-2 px-3 py-1.5 text-xs text-slate-700 hover:bg-slate-50 transition-colors cursor-pointer"
+              :disabled="!!actionLoading?.[container.id]"
+              class="w-full flex items-center gap-2 px-3 py-1.5 text-xs text-slate-700 hover:bg-slate-50 transition-colors cursor-pointer disabled:opacity-50"
             >
               <RotateCcw class="h-3.5 w-3.5 text-slate-500" />
               <span>Restart</span>
@@ -402,7 +434,7 @@ function handleMenuAction(action: () => void) {
               type="button"
               @click="handleMenuAction(() => emit('check-update', container))"
               :disabled="!!checkingSingleUpdate?.[container.id]"
-              class="w-full flex items-center gap-2 px-3 py-1.5 text-xs text-slate-700 hover:bg-slate-50 transition-colors cursor-pointer"
+              class="w-full flex items-center gap-2 px-3 py-1.5 text-xs text-slate-700 hover:bg-slate-50 transition-colors cursor-pointer disabled:opacity-50"
             >
               <RefreshCw
                 class="h-3.5 w-3.5 text-slate-500"
@@ -419,6 +451,19 @@ function handleMenuAction(action: () => void) {
             >
               <Code2 class="h-3.5 w-3.5 text-slate-500" />
               <span>Inspect JSON</span>
+            </button>
+
+            <div class="my-1 border-t border-slate-100"></div>
+
+            <!-- Delete Container -->
+            <button
+              type="button"
+              @click="handleMenuAction(() => emit('remove', container))"
+              :disabled="!!actionLoading?.[container.id]"
+              class="w-full flex items-center gap-2 px-3 py-1.5 text-xs text-rose-600 hover:bg-rose-50 transition-colors cursor-pointer disabled:opacity-50"
+            >
+              <Trash2 class="h-3.5 w-3.5 text-rose-500" />
+              <span>Delete Container</span>
             </button>
           </div>
         </div>

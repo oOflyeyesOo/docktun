@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, computed, nextTick, watch, onUnmounted } from 'vue'
+import { ref, computed, nextTick, watch, onMounted, onUnmounted } from 'vue'
 import {
   Rocket,
   X,
@@ -135,6 +135,11 @@ async function deployComposeStack() {
       }),
     })
     if (!current()) return
+    composeDeployForm.value = { name: '', path: '', compose_content: '', env_content: '', show_env: false }
+    composeTemplateSource.value = ''
+    composeProjectSource.value = ''
+    composeFiles.value = {}
+    composeFilesDirty.value = false
     closeModal()
     emit('refresh')
     if (res.operation_error) {
@@ -418,12 +423,36 @@ function onBackdropClick(e: MouseEvent) {
     return
   }
   if (backdropMouseDown && e.target === e.currentTarget) {
-    if (!composeDeployForm.value.compose_content.trim() && !dockerRunCmd.value.trim()) {
+    if (
+      !composeDeployForm.value.compose_content.trim() &&
+      !dockerRunCmd.value.trim() &&
+      !newProjectForm.value.name.trim() &&
+      !newProjectForm.value.repo_url.trim()
+    ) {
       closeModal()
     }
   }
   backdropMouseDown = false
 }
+
+const composeDeployDisabledReason = computed(() => {
+  if (composeDeploying.value) return 'Deployment in progress…'
+  if (composeTemplateSource.value && (composeSetupDirty.value || composeFilesDirty.value)) {
+    return 'Apply the app setup settings before deploying'
+  }
+  if (!composeDeployForm.value.name.trim()) return 'Enter a stack name first'
+  if (!composeDeployForm.value.compose_content.trim()) return 'Add docker-compose.yml content first'
+  if (!composeStorageReady.value) return 'Complete storage review above before deploying'
+  return ''
+})
+
+function onKeyDown(e: KeyboardEvent) {
+  if (e.key === 'Escape' && props.modelValue && !composeDeploying.value && !dockerRunLoading.value && !newProjectSaving.value) {
+    closeModal()
+  }
+}
+
+onMounted(() => window.addEventListener('keydown', onKeyDown))
 
 watch(
   () => props.modelValue,
@@ -438,6 +467,7 @@ watch(
 )
 
 onUnmounted(() => {
+  window.removeEventListener('keydown', onKeyDown)
   launchScope.dispose()
   dockerRunPoller.stop()
 })
@@ -446,7 +476,7 @@ onUnmounted(() => {
 <template>
   <div
     v-if="modelValue"
-    class="fixed inset-0 z-50 flex items-center justify-center bg-slate-50/85 p-4 backdrop-blur-md"
+    class="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/45 p-4 backdrop-blur-xs"
     @mousedown="onBackdropMouseDown"
     @click="onBackdropClick"
   >
@@ -701,17 +731,26 @@ onUnmounted(() => {
           @ready="composeStorageReady = $event"
         />
 
-        <div class="flex items-center justify-end gap-3 pt-2 border-t border-slate-200">
-          <button @click="closeModal" class="cyber-btn-secondary text-xs">Cancel</button>
-          <button
-            @click="deployComposeStack"
-            :disabled="composeDeploying || (composeTemplateSource && (composeSetupDirty || composeFilesDirty)) || !composeStorageReady || !composeDeployForm.name.trim() || !composeDeployForm.compose_content.trim()"
-            class="cyber-btn flex items-center gap-2 text-xs text-cyan-700 border-cyan-500/80 bg-cyan-50/40 hover:bg-cyan-100/60 font-bold"
-          >
-            <RotateCcw v-if="composeDeploying" class="h-3.5 w-3.5 animate-spin" />
-            <Rocket v-else class="h-3.5 w-3.5" />
-            <span>{{ composeDeploying ? 'Deploying Stack…' : 'Deploy Compose Stack (up -d)' }}</span>
-          </button>
+        <div class="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-slate-200">
+          <span v-if="composeDeployDisabledReason" class="text-[11px] text-amber-700 font-medium">
+            {{ composeDeployDisabledReason }}
+          </span>
+          <span v-else class="text-[11px] text-emerald-700 font-medium">
+            Ready to deploy stack.
+          </span>
+          <div class="flex items-center gap-3 ml-auto">
+            <button @click="closeModal" class="cyber-btn-secondary text-xs">Cancel</button>
+            <button
+              @click="deployComposeStack"
+              :disabled="Boolean(composeDeploying || (composeTemplateSource && (composeSetupDirty || composeFilesDirty)) || !composeStorageReady || !composeDeployForm.name.trim() || !composeDeployForm.compose_content.trim())"
+              :title="composeDeployDisabledReason || 'Deploy stack (docker compose up -d)'"
+              class="cyber-btn flex items-center gap-2 text-xs text-cyan-700 border-cyan-500/80 bg-cyan-50/40 hover:bg-cyan-100/60 font-bold"
+            >
+              <RotateCcw v-if="composeDeploying" class="h-3.5 w-3.5 animate-spin" />
+              <Rocket v-else class="h-3.5 w-3.5" />
+              <span>{{ composeDeploying ? 'Deploying Stack…' : 'Deploy Compose Stack (up -d)' }}</span>
+            </button>
+          </div>
         </div>
       </div>
 

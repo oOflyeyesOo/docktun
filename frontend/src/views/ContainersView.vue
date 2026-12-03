@@ -19,6 +19,7 @@ import {
   calculateTableSelection,
   toggleTableSelection,
   containerPresentation,
+  formatImageIdentifier,
 } from '../lib/containers-table.mjs'
 import ContainerInspectorModal from '../components/containers/modals/ContainerInspectorModal.vue'
 import ViewDensityToggle from '../components/containers/table/ViewDensityToggle.vue'
@@ -60,8 +61,13 @@ import {
   History,
   ChevronDown,
   ChevronRight,
+  ChevronsDownUp,
+  ChevronsUpDown,
   CheckSquare,
-  X
+  X,
+  AlertCircle,
+  CheckCircle2,
+  RefreshCw,
 } from 'lucide-vue-next'
 import { useApi } from '../composables/useApi'
 
@@ -143,10 +149,43 @@ const containers = ref<ContainerItem[]>([])
 const managedServices = ref<Array<{id: string; name: string; kind: string}>>([])
 const registeredProjects = ref<Array<{id: number; name: string; path: string}>>([])
 const serviceInventoryError = ref('')
+const fetchError = ref('')
 let inventoryReady = false
 const loading = ref(false)
+const refreshing = ref(false)
 const searchQuery = ref('')
 const filter = ref<'all' | 'running' | 'stopped' | 'local' | 'public' | 'private' | 'exposed' | 'updates' | 'inactive'>('all')
+const openCardMenuId = ref<string | null>(null)
+
+const actionNotice = ref<{ type: 'success' | 'info' | 'error'; text: string } | null>(null)
+let noticeTimer: ReturnType<typeof setTimeout> | null = null
+
+function notify(type: 'success' | 'info' | 'error', text: string, autoClearMs = 6000) {
+  if (noticeTimer) {
+    clearTimeout(noticeTimer)
+    noticeTimer = null
+  }
+  actionNotice.value = { type, text }
+  if (type !== 'error' && autoClearMs > 0) {
+    noticeTimer = setTimeout(() => {
+      actionNotice.value = null
+      noticeTimer = null
+    }, autoClearMs)
+  }
+}
+
+function safeGetStorage(key: string, fallback = ''): string {
+  try {
+    return localStorage.getItem(key) ?? fallback
+  } catch {
+    return fallback
+  }
+}
+
+function resetFilters() {
+  filter.value = 'all'
+  searchQuery.value = ''
+}
 
 const inactiveProjects = computed(() => {
   return registeredProjects.value.filter((p) => {
@@ -285,7 +324,7 @@ function copyToClipboard(key: string, text: string) {
 }
 
 // Managed Services Banner State
-const showServicesBanner = ref(localStorage.getItem('docktun_hide_services_banner') !== 'true')
+const showServicesBanner = ref(safeGetStorage('docktun_hide_services_banner') !== 'true')
 function dismissServicesBanner() {
   showServicesBanner.value = false
   try {
@@ -423,8 +462,8 @@ interface ContainerGroup {
 }
 
 // Group By Stack & Collapsible States
-const groupByStack = ref(localStorage.getItem('docktun_group_by_stack') !== 'false')
-const collapsedStacks = ref<Record<string, boolean>>(loadCollapsedStacks(localStorage))
+const groupByStack = ref(safeGetStorage('docktun_group_by_stack', 'true') !== 'false')
+const collapsedStacks = ref<Record<string, boolean>>(loadCollapsedStacks(typeof localStorage !== 'undefined' ? localStorage : undefined))
 
 function toggleGroupByStack() {
   if (filter.value === 'inactive') return
@@ -450,7 +489,13 @@ function expandAllStacks() {
 }
 
 // View Density Mode (table vs grid)
-const viewMode = ref<'table' | 'grid'>((localStorage.getItem('docktun:view_mode') as 'table' | 'grid') || 'table')
+const savedViewMode = safeGetStorage('docktun:view_mode', 'table')
+const viewMode = ref<'table' | 'grid'>(savedViewMode === 'grid' ? 'grid' : 'table')
+
+const allGridStacksCollapsed = computed(() => {
+  const stackGroups = containerGroups.value.filter((g) => g.isStack)
+  return stackGroups.length > 0 && stackGroups.every((g) => collapsedStacks.value[g.key])
+})
 
 // Batch Multi-Select State
 const selectedContainerIds = ref<Record<string, boolean>>({})
@@ -501,13 +546,17 @@ async function runBatchAction(action: 'start' | 'stop' | 'restart') {
     if (Array.isArray(res)) {
       const failures = res.filter((r: any) => !r.success)
       if (failures.length > 0) {
-        const errorMsgs = failures.map((f: any) => `${f.id ? String(f.id).slice(0, 10) : 'container'}: ${f.error}`).join('\n')
-        alert(`Batch ${action} completed with ${failures.length} issue(s):\n${errorMsgs}`)
+        const errorMsgs = failures.map((f: any) => `${f.id ? String(f.id).slice(0, 10) : 'container'}: ${f.error}`).join('; ')
+        notify('error', `Batch ${action} completed with ${failures.length} issue(s): ${errorMsgs}`)
+      } else {
+        notify('success', `Batch ${action} completed for ${ids.length} container(s).`)
       }
+    } else {
+      notify('success', `Batch ${action} completed for ${ids.length} container(s).`)
     }
     selectedContainerIds.value = {}
   } catch (err: any) {
-    alert(`Batch ${action} failed: ` + (err.message || err))
+    notify('error', `Batch ${action} failed: ` + (err.message || err))
   } finally {
     batchLoading.value = false
   }
@@ -518,10 +567,19 @@ async function runBatchCheckUpdates() {
   if (ids.length === 0) return
   batchLoading.value = true
   try {
-    await Promise.allSettled(
-      ids.map((id) => apiFetch(`/api/docker/containers/${id}/check-update`, { method: 'POST' }))
+    const results = await Promise.allSettled(
+      ids.map((id) => apiFetch<any>(`/api/docker/containers/${id}/check-update`, { method: 'POST' }))
     )
     await fetchContainers()
+    const updatesFound = results.filter((r) => r.status === 'fulfilled' && r.value?.update_available).length
+    const failedCount = results.filter((r) => r.status === 'rejected').length
+    if (failedCount > 0) {
+      notify('error', `Checked ${ids.length} container(s): ${updatesFound} update(s) available, ${failedCount} check(s) failed.`)
+    } else if (updatesFound > 0) {
+      notify('info', `Checked ${ids.length} container(s): ${updatesFound} update(s) available.`)
+    } else {
+      notify('success', `Checked ${ids.length} container(s): all checked images are up to date.`)
+    }
   } finally {
     batchLoading.value = false
   }
@@ -644,6 +702,7 @@ async function fetchContainers() {
       apiFetch<any>('/api/services').catch((error: any) => { serviceInventoryError.value = error.message; return null }),
       apiFetch<any[]>('/api/projects').catch(() => []),
     ])
+    fetchError.value = ''
     if (maintenance) { managedServices.value = maintenance.services || []; serviceInventoryError.value = '' }
     if (Array.isArray(projectsList)) { registeredProjects.value = applicationProjects(projectsList, data || [], managedServices.value) }
     containers.value = applicationContainers(data || [], managedServices.value)
@@ -676,8 +735,19 @@ async function fetchContainers() {
         }
       }
     }
-  } catch (error) {
+  } catch (error: any) {
     console.error('Failed to load containers:', error)
+    fetchError.value = error?.message || 'Failed to load containers from Docker daemon.'
+  }
+}
+
+async function manualRefresh() {
+  if (refreshing.value) return
+  refreshing.value = true
+  try {
+    await fetchContainers()
+  } finally {
+    refreshing.value = false
   }
 }
 
@@ -686,8 +756,9 @@ async function runAction(container: ContainerItem, action: 'start' | 'stop' | 'r
   try {
     await apiFetch(`/api/docker/containers/${container.id}/${action}`, { method: 'POST' })
     await fetchContainers()
+    notify('success', `Container "${container.name}" ${action === 'start' ? 'started' : action === 'stop' ? 'stopped' : 'restarted'}.`)
   } catch (error: any) {
-    alert(error.message || `Failed to ${action} container`)
+    notify('error', error.message || `Failed to ${action} container`)
   } finally {
     delete actionLoading.value[container.id]
   }
@@ -705,8 +776,9 @@ async function removeContainer(container: ContainerItem) {
       closeContainerModal()
     }
     await fetchContainers()
+    notify('success', `Container "${container.name}" deleted.`)
   } catch (error: any) {
-    alert(error.message || 'Failed to remove container')
+    notify('error', error.message || 'Failed to remove container')
   } finally {
     delete actionLoading.value[container.id]
   }
@@ -725,18 +797,18 @@ async function checkSingleUpdate(container: ContainerItem) {
       selectedContainer.value.update_error = res.error
     }
     if (res.update_available) {
-      alert(`Update available for ${container.name}!`)
+      notify('info', `Update available for ${container.name}!`)
     } else if (res.error) {
       if (res.error.includes('DockTun is built locally') || res.error.includes('Local build or private image')) {
-        alert(res.error)
+        notify('info', res.error)
       } else {
-        alert(`Update check notice for ${container.name}: ${res.error}`)
+        notify('info', `Update check notice for ${container.name}: ${res.error}`)
       }
     } else {
-      alert(`${container.name} is up to date!`)
+      notify('success', `${container.name} is up to date.`)
     }
   } catch (error: any) {
-    alert(error.message || `Failed to check update for ${container.name}`)
+    notify('error', error.message || `Failed to check update for ${container.name}`)
   } finally {
     delete checkingSingleUpdate.value[container.id]
   }
@@ -992,12 +1064,12 @@ async function saveProjectGit() {
       method: 'PUT',
       body: JSON.stringify(currentProject.value),
     })
-    alert('Git configuration saved successfully!')
+    notify('success', 'Git configuration saved successfully.')
     if (selectedContainer.value) {
       checkSingleUpdate(selectedContainer.value)
     }
   } catch (e: any) {
-    alert('Failed to save Git configuration: ' + (e.message || e))
+    notify('error', 'Failed to save Git configuration: ' + (e.message || e))
   } finally {
     projectGitSaving.value = false
   }
@@ -1045,7 +1117,7 @@ function startStackOutputPolling(projectId: number, title: string, operationId?:
 
 async function runStackAction(projectId: number, action: 'up' | 'down' | 'restart') {
   if (!projectId) {
-    alert('This stack does not have an active compose project ID linked yet.')
+    notify('info', 'This stack does not have an active compose project ID linked yet.')
     return
   }
   if (stackActionLoading.value[projectId]) return
@@ -1057,7 +1129,7 @@ async function runStackAction(projectId: number, action: 'up' | 'down' | 'restar
     if (!current()) { delete stackActionLoading.value[projectId]; return }
     startStackOutputPolling(projectId, `Compose ${action.toUpperCase()}`, res.operation_id)
   } catch (e: any) {
-    if (current()) alert(`Stack action "${action}" failed: ` + (e.message || e))
+    if (current()) notify('error', `Stack action "${action}" failed: ` + (e.message || e))
     delete stackActionLoading.value[projectId]
   }
 }
@@ -1084,7 +1156,7 @@ async function confirmDeploy(optionalBranch?: string) {
     if (!current()) { delete stackActionLoading.value[pId]; return }
     startStackOutputPolling(pId, `Deploy Branch/Tag: ${branch}`, res.operation_id)
   } catch (e: any) {
-    if (current()) alert('Deploy failed: ' + (e.message || e))
+    if (current()) notify('error', 'Deploy failed: ' + (e.message || e))
     delete stackActionLoading.value[pId]
   }
 }
@@ -1097,7 +1169,7 @@ async function openStackHistory(projectId: number, projectName: string) {
       items: Array.isArray(res) ? res : [],
     }
   } catch (e: any) {
-    alert('Failed to load history: ' + (e.message || e))
+    notify('error', 'Failed to load history: ' + (e.message || e))
   }
 }
 
@@ -1125,7 +1197,7 @@ async function openDeleteStackPrompt(projectId: number, projectName: string, pat
 
 async function confirmDeleteStack() {
   if (!showDeleteStackModal.value) return
-  const { projectId } = showDeleteStackModal.value
+  const { projectId, projectName } = showDeleteStackModal.value
   deleteStackLoading.value = true
   try {
     const downParam = deleteStackDown.value ? 'true' : 'false'
@@ -1138,8 +1210,9 @@ async function confirmDeleteStack() {
       closeContainerModal()
     }
     await fetchContainers()
+    notify('success', `Stack "${projectName}" deleted.`)
   } catch (err: any) {
-    alert('Failed to delete stack: ' + (err.message || err))
+    notify('error', 'Failed to delete stack: ' + (err.message || err))
   } finally {
     deleteStackLoading.value = false
   }
@@ -1261,6 +1334,7 @@ onMounted(async () => {
 
 onUnmounted(() => {
   if (timer) clearInterval(timer)
+  if (noticeTimer) clearTimeout(noticeTimer)
   stackActionScope.dispose()
   stopStackOutputPolling()
 })
@@ -1292,67 +1366,89 @@ onUnmounted(() => {
         </button>
 
         <button
-          @click="fetchContainers"
-          :disabled="loading"
-          class="cyber-btn flex items-center gap-1.5 text-xs text-slate-700"
+          @click="manualRefresh"
+          :disabled="loading || refreshing"
+          class="cyber-btn-secondary flex items-center gap-1.5 text-xs text-slate-700"
           title="Refresh container status"
         >
-          <RotateCcw class="h-3.5 w-3.5" :class="loading ? 'animate-spin' : ''" />
-          <span>Refresh</span>
+          <RotateCcw class="h-3.5 w-3.5" :class="loading || refreshing ? 'animate-spin' : ''" />
+          <span>{{ refreshing ? 'Refreshing…' : 'Refresh' }}</span>
         </button>
       </div>
     </div>
 
     <!-- Quick Stats Cards -->
     <div class="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
-      <div class="cyber-card flex flex-col justify-between p-3.5">
+      <button
+        type="button"
+        @click="filter = 'all'"
+        class="cyber-card flex flex-col justify-between p-3.5 text-left hover:border-slate-300 transition cursor-pointer"
+        :class="filter === 'all' ? 'ring-1 ring-cyan-500/40 border-cyan-300' : ''"
+        title="Show all containers"
+      >
         <div class="flex items-center justify-between text-xs text-slate-600">
           <span>Total Containers</span>
           <Server class="h-4 w-4 text-slate-500" />
         </div>
         <div class="mt-2 text-2xl font-bold text-slate-900 font-mono">{{ summary.total }}</div>
-      </div>
+      </button>
 
-      <div class="cyber-card flex flex-col justify-between p-3.5">
-        <div class="flex items-center justify-between text-xs text-emerald-600">
+      <button
+        type="button"
+        @click="filter = 'running'"
+        class="cyber-card flex flex-col justify-between p-3.5 text-left hover:border-emerald-300 transition cursor-pointer"
+        :class="filter === 'running' ? 'ring-1 ring-emerald-500/40 border-emerald-300' : ''"
+        title="Filter running containers"
+      >
+        <div class="flex items-center justify-between text-xs text-emerald-700">
           <span>Running</span>
           <Play class="h-4 w-4 text-emerald-500 fill-emerald-500" />
         </div>
         <div class="mt-2 text-2xl font-bold text-emerald-600 font-mono">{{ summary.running }}</div>
-      </div>
+      </button>
 
-      <div class="cyber-card flex flex-col justify-between p-3.5">
+      <button
+        type="button"
+        @click="filter = 'stopped'"
+        class="cyber-card flex flex-col justify-between p-3.5 text-left hover:border-slate-300 transition cursor-pointer"
+        :class="filter === 'stopped' ? 'ring-1 ring-slate-400/50 border-slate-400' : ''"
+        title="Filter stopped containers"
+      >
         <div class="flex items-center justify-between text-xs text-slate-600">
           <span>Stopped</span>
           <Square class="h-4 w-4 text-slate-500 fill-slate-500" />
         </div>
         <div class="mt-2 text-2xl font-bold text-slate-600 font-mono">{{ summary.stopped }}</div>
-      </div>
+      </button>
 
       <div class="cyber-card flex flex-col justify-between p-3.5">
-        <div class="flex items-center justify-between text-xs text-indigo-600">
+        <div class="flex items-center justify-between text-xs text-indigo-700">
           <span>Compose Stacks</span>
           <Layers class="h-4 w-4 text-indigo-600" />
         </div>
         <div class="mt-2 text-2xl font-bold text-indigo-700 font-mono">{{ summary.stackCount }}</div>
       </div>
 
-
-
-      <div class="cyber-card flex flex-col justify-between p-3.5">
-        <div class="flex items-center justify-between text-xs text-cyan-600">
+      <button
+        type="button"
+        @click="filter = 'exposed'"
+        class="cyber-card flex flex-col justify-between p-3.5 text-left hover:border-cyan-300 transition cursor-pointer"
+        :class="filter === 'exposed' ? 'ring-1 ring-cyan-500/40 border-cyan-300' : ''"
+        title="Filter exposed containers"
+      >
+        <div class="flex items-center justify-between text-xs text-cyan-700">
           <span>Exposed</span>
           <Globe class="h-4 w-4 text-cyan-600" />
         </div>
-        <div class="mt-2 text-2xl font-bold text-cyan-600 font-mono">{{ summary.publicCount + summary.privateCount }}</div>
-      </div>
+        <div class="mt-2 text-2xl font-bold text-cyan-700 font-mono">{{ summary.publicCount + summary.privateCount }}</div>
+      </button>
 
       <router-link
         to="/metrics"
         class="cyber-card flex flex-col justify-between p-3.5 hover:border-amber-400 hover:shadow-xs transition group cursor-pointer"
         title="View full host & container resource metrics"
       >
-        <div class="flex items-center justify-between text-xs text-amber-600">
+        <div class="flex items-center justify-between text-xs text-amber-700">
           <span class="group-hover:underline">Host CPU Load</span>
           <Cpu class="h-4 w-4 text-amber-600" />
         </div>
@@ -1361,6 +1457,52 @@ onUnmounted(() => {
           <span class="text-[10px] text-amber-700/80 font-mono group-hover:underline">Metrics &rarr;</span>
         </div>
       </router-link>
+    </div>
+
+    <!-- Fetch Error / Action Notice Banners -->
+    <div
+      v-if="fetchError"
+      role="alert"
+      class="flex items-center justify-between gap-3 rounded-lg border border-rose-200 bg-rose-50 px-3.5 py-2.5 text-xs text-rose-800"
+    >
+      <div class="flex items-center gap-2 min-w-0">
+        <AlertCircle class="h-4 w-4 text-rose-600 shrink-0" />
+        <span class="truncate">{{ fetchError }}</span>
+      </div>
+      <button
+        type="button"
+        @click="manualRefresh"
+        :disabled="refreshing"
+        class="cyber-btn-secondary text-xs py-1 px-2.5 shrink-0"
+      >
+        Retry
+      </button>
+    </div>
+
+    <div
+      v-if="actionNotice"
+      role="status"
+      aria-live="polite"
+      class="flex items-center justify-between gap-3 rounded-lg border px-3.5 py-2 text-xs"
+      :class="actionNotice.type === 'error'
+        ? 'border-rose-200 bg-rose-50 text-rose-800'
+        : actionNotice.type === 'success'
+          ? 'border-emerald-200 bg-emerald-50 text-emerald-800'
+          : 'border-cyan-200 bg-cyan-50 text-cyan-800'"
+    >
+      <div class="flex items-center gap-2 min-w-0">
+        <AlertCircle v-if="actionNotice.type === 'error'" class="h-4 w-4 text-rose-600 shrink-0" />
+        <CheckCircle2 v-else class="h-4 w-4 shrink-0" :class="actionNotice.type === 'success' ? 'text-emerald-600' : 'text-cyan-600'" />
+        <span class="break-words">{{ actionNotice.text }}</span>
+      </div>
+      <button
+        type="button"
+        @click="actionNotice = null"
+        class="rounded p-1 hover:bg-black/5 transition-colors shrink-0 cursor-pointer"
+        title="Dismiss"
+      >
+        <X class="h-3.5 w-3.5" />
+      </button>
     </div>
 
       <!-- Dismissible compact banner for DockTun managed services -->
@@ -1444,6 +1586,15 @@ onUnmounted(() => {
             {{ inactiveProjects.length }}
           </span>
         </button>
+        <button
+          v-if="['local', 'public', 'private'].includes(filter)"
+          @click="filter = 'all'"
+          class="rounded-md px-3 py-1.5 text-xs font-semibold uppercase tracking-wider bg-cyan-50 text-cyan-700 border border-cyan-200 shadow-sm flex items-center gap-1"
+          title="Clear URL exposure filter"
+        >
+          <span>Filter: {{ filter }}</span>
+          <X class="h-3 w-3" />
+        </button>
       </div>
 
       <!-- Controls: Density, Grouping, Selection & Search -->
@@ -1464,14 +1615,24 @@ onUnmounted(() => {
         </button>
 
         <!-- Search box -->
-        <div class="relative w-full sm:w-60">
-          <Search class="absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-500" />
+        <div class="relative w-full sm:w-64">
+          <Search class="absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-500 pointer-events-none" />
           <input
             v-model="searchQuery"
             type="text"
             placeholder="Search name, image, stack..."
-            class="cyber-input pl-9 text-xs"
+            @keydown.esc="searchQuery = ''"
+            class="cyber-input pl-9 pr-8 text-xs"
           />
+          <button
+            v-if="searchQuery"
+            type="button"
+            @click="searchQuery = ''"
+            class="absolute right-2.5 top-1/2 -translate-y-1/2 rounded p-0.5 text-slate-400 hover:text-slate-700 cursor-pointer"
+            title="Clear search"
+          >
+            <X class="h-3.5 w-3.5" />
+          </button>
         </div>
       </div>
     </div>
@@ -1535,10 +1696,10 @@ onUnmounted(() => {
           <button
             @click="runBatchCheckUpdates"
             :disabled="batchLoading"
-            class="cyber-btn-secondary flex items-center gap-1.5 text-xs text-violet-300 hover:border-violet-500/40 hover:bg-violet-950/40"
+            class="cyber-btn-secondary flex items-center gap-1.5 text-xs text-violet-700 hover:border-violet-400 hover:bg-violet-50"
             title="Check remote registries for updates on selected containers"
           >
-            <Sparkles class="h-3 w-3 text-violet-400" />
+            <Sparkles class="h-3 w-3 text-violet-600" />
             <span>Check Updates</span>
           </button>
           <button
@@ -1560,6 +1721,7 @@ onUnmounted(() => {
       :selected-container-ids="selectedContainerIds"
       :collapsed-stacks="collapsedStacks"
       :is-filter-active="filter !== 'all' || Boolean(searchQuery.trim())"
+      :loading="loading && containers.length === 0"
       :action-loading="actionLoading"
       :stack-action-loading="stackActionLoading"
       :checking-single-update="checkingSingleUpdate"
@@ -1571,23 +1733,82 @@ onUnmounted(() => {
       @expand-all-stacks="expandAllStacks"
       @collapse-all-stacks="collapseAllStacks"
       @action="runAction"
+      @remove="removeContainer"
       @stack-action="runStackAction"
-      @open-compose="(group) => group.containers.length > 0 ? openContainerModal(group.containers[0], 'compose') : openStackComposeModal(group.projectId, group.name, group.projectPath)"
+      @open-compose="(group) => group.containers.length > 0 ? openContainerModal(group.containers[0], 'compose') : openStackComposeModal(group.projectId!, group.name, group.projectPath)"
       @deploy-stack="openDeployPrompt"
       @stack-history="openStackHistory"
       @delete-stack="openDeleteStackPrompt"
       @open-inspector="(c, tab) => openContainerModal(c, tab || 'overview')"
       @check-update="checkSingleUpdate"
       @confirm-update="confirmUpdate"
+      @reset-filters="resetFilters"
+      @launch="openLaunchModal"
     />
 
     <!-- Cards Grid View (viewMode === 'grid') -->
     <template v-else>
+      <!-- Initial loading state -->
+      <div v-if="loading && containers.length === 0" class="cyber-card py-12 text-center text-slate-600">
+        <RotateCcw class="mx-auto h-6 w-6 text-cyan-600 animate-spin mb-2" />
+        <p class="text-sm font-medium text-slate-700">Loading containers &amp; stacks…</p>
+        <p class="mt-1 text-xs text-slate-500">Querying Docker daemon and compose projects.</p>
+      </div>
+
       <!-- Empty state -->
-      <div v-if="presentation.empty && !loading" class="cyber-card py-12 text-center text-slate-600">
-        <Server class="mx-auto h-8 w-8 text-slate-600 mb-2" />
-        <p class="text-sm font-medium text-slate-700">No containers match the current filter.</p>
-        <p class="mt-1 text-xs text-slate-500">Try adjusting your search terms or status filters.</p>
+      <div v-else-if="presentation.empty" class="cyber-card py-12 text-center text-slate-600">
+        <Server class="mx-auto h-8 w-8 text-slate-400 mb-2" />
+        <template v-if="filter !== 'all' || Boolean(searchQuery.trim())">
+          <p class="text-sm font-medium text-slate-700">No containers match the current filter.</p>
+          <p class="mt-1 text-xs text-slate-500">Try adjusting your search terms or status filters.</p>
+          <button
+            type="button"
+            @click="resetFilters"
+            class="mt-3 cyber-btn-secondary text-xs"
+          >
+            Reset Filters
+          </button>
+        </template>
+        <template v-else>
+          <p class="text-sm font-medium text-slate-700">No application containers found.</p>
+          <p class="mt-1 text-xs text-slate-500">Deploy a Compose stack, pick an App Template, or run a Docker container to get started.</p>
+          <button
+            type="button"
+            @click="openLaunchModal"
+            class="mt-3 cyber-btn inline-flex items-center gap-1.5 text-xs text-cyan-700 border-cyan-500/50 bg-cyan-50/40 hover:bg-cyan-100/60"
+          >
+            <Plus class="h-3.5 w-3.5 text-cyan-600" />
+            <span>Deploy / Launch</span>
+          </button>
+        </template>
+      </div>
+
+      <!-- Grid Stack Controls Bar -->
+      <div
+        v-if="!presentation.empty && presentation.groupByStack && containerGroups.some((g) => g.isStack)"
+        class="flex items-center justify-between rounded-xl border border-slate-200 bg-white/80 px-4 py-2 text-xs text-slate-600 shadow-2xs"
+      >
+        <span class="font-semibold text-slate-700">
+          {{ containerGroups.length }} {{ containerGroups.length === 1 ? 'stack / group' : 'stacks / groups' }}
+        </span>
+        <button
+          v-if="!allGridStacksCollapsed"
+          type="button"
+          @click="collapseAllStacks"
+          class="inline-flex items-center gap-1 rounded px-2 py-0.5 text-[11px] font-medium text-slate-600 hover:text-slate-900 hover:bg-slate-100 transition-colors cursor-pointer"
+        >
+          <ChevronsDownUp class="h-3.5 w-3.5 text-slate-500" />
+          <span>Collapse All</span>
+        </button>
+        <button
+          v-else
+          type="button"
+          @click="expandAllStacks"
+          class="inline-flex items-center gap-1 rounded px-2 py-0.5 text-[11px] font-medium text-slate-600 hover:text-slate-900 hover:bg-slate-100 transition-colors cursor-pointer"
+        >
+          <ChevronsUpDown class="h-3.5 w-3.5 text-slate-500" />
+          <span>Expand All</span>
+        </button>
       </div>
 
       <!-- Containers List (Grouped by Compose Stack or Flat List) -->
@@ -1600,17 +1821,20 @@ onUnmounted(() => {
         <!-- Stack Header (Rendered when groupByStack is true) -->
         <div
           v-if="presentation.groupByStack"
-          class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 rounded-xl border border-slate-200 bg-white/80 px-4 py-3 shadow-md transition-colors hover:border-slate-300/80"
+          class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 rounded-xl border border-slate-200 bg-white/80 px-4 py-3 shadow-sm transition-colors hover:border-slate-300/80"
         >
           <!-- Left: Checkbox, Toggle Chevron, Stack Title & Metrics -->
           <div class="flex items-center gap-3 flex-wrap">
             <!-- Select all in stack checkbox -->
             <input
               type="checkbox"
-              :checked="group.containers.length > 0 && group.containers.every((c) => selectedContainerIds[c.id])"
+              :checked="calculateStackSelection(group.containers, selectedContainerIds).isSelected"
+              :indeterminate.prop="calculateStackSelection(group.containers, selectedContainerIds).isIndeterminate"
+              :disabled="group.totalCount === 0"
               @change="toggleSelectStack(group)"
-              class="h-4 w-4 rounded border-slate-300 bg-slate-50 text-cyan-500 focus:ring-cyan-500 cursor-pointer"
-              title="Select all containers in this stack"
+              class="h-4 w-4 rounded border-slate-300 bg-slate-50 text-cyan-500 focus:ring-cyan-500"
+              :class="group.totalCount === 0 ? 'opacity-30 cursor-not-allowed' : 'cursor-pointer'"
+              :title="group.totalCount === 0 ? 'No containers in stack' : 'Select all containers in this stack'"
             />
 
             <!-- Toggle collapse button -->
@@ -1641,12 +1865,12 @@ onUnmounted(() => {
               <span
                 class="rounded-full px-2 py-0.5 text-[10px] font-mono font-semibold"
                 :class="group.totalCount === 0
-                  ? 'bg-slate-100 text-slate-600 border border-slate-300'
+                  ? 'bg-slate-100 text-slate-600 border border-slate-200'
                   : group.runningCount === group.totalCount && group.totalCount > 0
-                    ? 'bg-emerald-500/10 text-emerald-600 border border-emerald-500/30'
+                    ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
                     : group.runningCount > 0
-                      ? 'bg-amber-500/10 text-amber-600 border border-amber-500/30'
-                      : 'bg-slate-100 text-slate-600 border border-slate-300'"
+                      ? 'bg-amber-50 text-amber-700 border border-amber-200'
+                      : 'bg-rose-50 text-rose-700 border border-rose-200'"
               >
                 <template v-if="group.totalCount === 0">
                   Down (0 containers)
@@ -1754,7 +1978,7 @@ onUnmounted(() => {
               </button>
 
               <button
-                v-if="group.key !== 'docktun'"
+                v-if="group.name?.toLowerCase() !== 'docktun'"
                 @click="openDeleteStackPrompt(group.projectId, group.name, group.projectPath || group.containers[0]?.project_path)"
                 :disabled="stackActionLoading[group.projectId]"
                 class="cyber-btn-secondary flex items-center gap-1 text-[11px] py-1 px-2 text-rose-600 hover:border-rose-400 hover:bg-rose-50/60"
@@ -1764,6 +1988,13 @@ onUnmounted(() => {
                 <span>Delete</span>
               </button>
             </template>
+            <span
+              v-else-if="group.isStack"
+              class="inline-flex items-center rounded-md border border-slate-200 bg-white px-2 py-0.5 text-[10px] font-medium text-slate-500"
+              title="Compose stack discovered from Docker labels without a registered DockTun project"
+            >
+              External Compose
+            </span>
 
             <!-- Quick collapse button -->
             <button
@@ -1816,7 +2047,7 @@ onUnmounted(() => {
                 <span>Edit Compose</span>
               </button>
               <button
-                v-if="group.projectId && group.key !== 'docktun'"
+                v-if="group.projectId && group.name?.toLowerCase() !== 'docktun'"
                 @click="openDeleteStackPrompt(group.projectId, group.name, group.projectPath)"
                 :disabled="stackActionLoading[group.projectId]"
                 class="cyber-btn-secondary flex items-center gap-1.5 text-xs py-1 px-3 text-rose-600 hover:border-rose-400"
@@ -1838,7 +2069,8 @@ onUnmounted(() => {
                 <!-- Multi-select checkbox -->
                 <input
                   type="checkbox"
-                  v-model="selectedContainerIds[container.id]"
+                  :checked="Boolean(selectedContainerIds[container.id])"
+                  @change="toggleSelectContainer(container.id, ($event.target as HTMLInputElement).checked)"
                   class="h-4 w-4 mt-1 rounded border-slate-300 bg-slate-50 text-cyan-500 focus:ring-cyan-500 cursor-pointer flex-shrink-0"
                   :title="`Select ${container.name}`"
                   @click.stop
@@ -1916,9 +2148,9 @@ onUnmounted(() => {
               </span>
               <span
                 v-else-if="container.exposure_mode === 'private'"
-                class="inline-flex items-center gap-1.5 rounded-full border border-violet-500/40 bg-violet-500/10 px-2.5 py-0.5 text-[10px] font-semibold uppercase tracking-wider text-violet-300"
+                class="inline-flex items-center gap-1.5 rounded-full border border-violet-200 bg-violet-50 px-2.5 py-0.5 text-[10px] font-semibold uppercase tracking-wider text-violet-700"
               >
-                <Shield class="h-3 w-3" />
+                <Shield class="h-3 w-3 text-violet-600" />
                 <span>{{ container.private_type || 'Private exposure' }}</span>
               </span>
               <!-- Update Available Badge -->
@@ -1932,8 +2164,20 @@ onUnmounted(() => {
               </span>
             </div>
 
-            <!-- Status & Restarts -->
-            <div class="flex flex-wrap items-center gap-3 text-xs text-slate-600">
+            <!-- Image, Status & Restarts -->
+            <div class="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-slate-600">
+              <span
+                v-if="formatImageIdentifier(container.image).isUntagged"
+                class="inline-flex items-center gap-1 font-mono text-[11px] text-slate-600"
+                :title="container.image"
+              >
+                <span class="rounded bg-slate-100 border border-slate-200 px-1.5 py-0.2 text-[9px] uppercase text-slate-500">untagged</span>
+                <span v-if="formatImageIdentifier(container.image).isBareId">{{ formatImageIdentifier(container.image).displayName }}</span>
+              </span>
+              <span v-else class="font-mono text-[11px] text-slate-700 truncate max-w-xs" :title="container.image">
+                {{ container.image }}
+              </span>
+              <span class="text-slate-300">•</span>
               <span class="flex items-center gap-1 text-slate-600">
                 <Clock class="h-3 w-3 text-slate-500" /> {{ container.uptime || container.status }}
               </span>
@@ -2002,10 +2246,10 @@ onUnmounted(() => {
               v-if="container.update_available"
               @click="confirmUpdate(container)"
               :disabled="!!updatingContainer[container.id]"
-              class="cyber-btn flex items-center gap-1.5 text-xs text-amber-200 border-amber-500/80 bg-gradient-to-r from-amber-950/80 to-orange-950/80 hover:from-amber-900 hover:to-orange-900 shadow-md transition"
+              class="cyber-btn flex items-center gap-1.5 text-xs text-white border-amber-600 bg-gradient-to-r from-amber-600 to-orange-600 hover:from-amber-500 hover:to-orange-500 shadow-sm transition"
               title="Pull latest image and recreate container cleanly"
             >
-              <ArrowUpCircle class="h-3.5 w-3.5 text-amber-600" :class="updatingContainer[container.id] ? 'animate-spin' : ''" />
+              <ArrowUpCircle class="h-3.5 w-3.5 text-white" :class="updatingContainer[container.id] ? 'animate-spin' : ''" />
               <span>{{ updatingContainer[container.id] ? 'Updating…' : 'Update' }}</span>
             </button>
 
@@ -2013,9 +2257,10 @@ onUnmounted(() => {
               v-if="!container.running"
               @click="runAction(container, 'start')"
               :disabled="!!actionLoading[container.id]"
-              class="cyber-btn flex items-center gap-1.5 text-xs text-emerald-700 hover:border-emerald-600 hover:bg-emerald-50/40"
+              class="cyber-btn flex items-center gap-1.5 text-xs text-emerald-700 border-emerald-500/40 bg-emerald-50/40 hover:border-emerald-600 hover:bg-emerald-50"
             >
-              <Play class="h-3.5 w-3.5 fill-current" />
+              <RotateCcw v-if="actionLoading[container.id] === 'start'" class="h-3.5 w-3.5 animate-spin" />
+              <Play v-else class="h-3.5 w-3.5 fill-current" />
               <span>{{ actionLoading[container.id] === 'start' ? 'Starting…' : 'Start' }}</span>
             </button>
 
@@ -2025,20 +2270,41 @@ onUnmounted(() => {
               :disabled="!!actionLoading[container.id]"
               class="cyber-btn-secondary flex items-center gap-1.5 text-xs text-amber-700 hover:border-amber-600 hover:bg-amber-50/40"
             >
-              <Square class="h-3.5 w-3.5 fill-current" />
+              <RotateCcw v-if="actionLoading[container.id] === 'stop'" class="h-3.5 w-3.5 animate-spin" />
+              <Square v-else class="h-3.5 w-3.5 fill-current" />
               <span>{{ actionLoading[container.id] === 'stop' ? 'Stopping…' : 'Stop' }}</span>
             </button>
 
-            <details class="relative">
-              <summary class="cyber-btn-secondary cursor-pointer text-xs">More</summary>
-              <div class="absolute right-0 z-20 mt-2 flex min-w-40 flex-col gap-1 rounded-lg border border-slate-200 bg-white p-2 shadow-lg" @click="($event.currentTarget as HTMLElement).parentElement?.removeAttribute('open')">
-                <button class="cyber-btn-secondary text-xs" @click="openContainerModal(container, 'access')">Exposure</button>
-                <button class="cyber-btn-secondary text-xs" @click="openContainerModal(container, 'logs')">Logs</button>
-                <button v-if="container.running" class="cyber-btn-secondary text-xs" @click="openContainerModal(container, 'exec')">Terminal</button>
-                <button class="cyber-btn-secondary text-xs" :disabled="!!actionLoading[container.id]" @click="runAction(container, 'restart')">Restart</button>
-                <button class="cyber-btn-danger text-xs" :disabled="!!actionLoading[container.id]" @click="removeContainer(container)">Delete container</button>
+            <div class="relative">
+              <button
+                type="button"
+                @click.stop="openCardMenuId = openCardMenuId === container.id ? null : container.id"
+                class="cyber-btn-secondary cursor-pointer text-xs"
+              >
+                More
+              </button>
+              <div
+                v-if="openCardMenuId === container.id"
+                class="fixed inset-0 z-30"
+                @click="openCardMenuId = null"
+              ></div>
+              <div
+                v-if="openCardMenuId === container.id"
+                class="absolute right-0 z-40 mt-2 flex min-w-44 flex-col gap-1 rounded-lg border border-slate-200 bg-white p-1.5 shadow-lg"
+                @click="openCardMenuId = null"
+              >
+                <button class="w-full text-left rounded px-2.5 py-1.5 text-xs text-slate-700 hover:bg-slate-50 cursor-pointer" @click="openContainerModal(container, 'access')">Exposure</button>
+                <button class="w-full text-left rounded px-2.5 py-1.5 text-xs text-slate-700 hover:bg-slate-50 cursor-pointer" @click="openContainerModal(container, 'logs')">Logs</button>
+                <button v-if="container.running" class="w-full text-left rounded px-2.5 py-1.5 text-xs text-slate-700 hover:bg-slate-50 cursor-pointer" @click="openContainerModal(container, 'exec')">Terminal</button>
+                <button class="w-full text-left rounded px-2.5 py-1.5 text-xs text-slate-700 hover:bg-slate-50 cursor-pointer disabled:opacity-50" :disabled="!!actionLoading[container.id]" @click="runAction(container, 'restart')">Restart</button>
+                <button class="w-full text-left rounded px-2.5 py-1.5 text-xs text-slate-700 hover:bg-slate-50 cursor-pointer disabled:opacity-50 inline-flex items-center gap-1.5" :disabled="!!checkingSingleUpdate[container.id]" @click="checkSingleUpdate(container)">
+                  <RefreshCw class="h-3 w-3 text-slate-500" :class="{ 'animate-spin': checkingSingleUpdate[container.id] }" />
+                  <span>Check for Updates</span>
+                </button>
+                <div class="my-0.5 border-t border-slate-100"></div>
+                <button class="w-full text-left rounded px-2.5 py-1.5 text-xs text-rose-600 hover:bg-rose-50 cursor-pointer disabled:opacity-50" :disabled="!!actionLoading[container.id]" @click="removeContainer(container)">Delete container</button>
               </div>
-            </details>
+            </div>
           </div>
         </div>
 
@@ -2055,12 +2321,12 @@ onUnmounted(() => {
           >
             <div class="flex items-center justify-between text-[10px] font-semibold uppercase tracking-wider text-slate-600">
               <span class="flex items-center gap-1 group-hover/cpu:text-indigo-600 transition"><Cpu class="h-3 w-3 text-cyan-600" /> CPU &rarr;</span>
-              <span class="font-mono text-slate-800 group-hover/cpu:text-indigo-600 font-bold transition">{{ container.cpu || (container.running ? '0.0%' : '—') }}</span>
+              <span class="font-mono group-hover/cpu:text-indigo-600 font-bold transition" :class="container.running ? 'text-slate-800' : 'text-slate-400'">{{ container.running ? (container.cpu || '0.0%') : '—' }}</span>
             </div>
-            <div class="h-1.5 w-full overflow-hidden rounded-full bg-slate-100">
+            <div class="h-1.5 w-full overflow-hidden rounded-full bg-slate-200/70">
               <div
-                class="h-full bg-cyan-400 transition-all duration-300"
-                :style="{ width: `${parseCpuPercent(container.cpu)}%` }"
+                class="h-full bg-cyan-500 transition-all duration-300"
+                :style="{ width: `${Math.min(parseCpuPercent(container.cpu, container.running), 100)}%` }"
               ></div>
             </div>
           </div>
@@ -2069,22 +2335,22 @@ onUnmounted(() => {
           <div class="space-y-1">
             <div class="flex items-center justify-between text-[10px] font-semibold uppercase tracking-wider text-slate-600">
               <span class="flex items-center gap-1"><Layers class="h-3 w-3 text-emerald-600" /> RAM</span>
-              <span class="font-mono text-slate-800 truncate max-w-[110px]" :title="container.memory">
-                {{ parseMemoryUsage(container.memory).used }}
+              <span class="font-mono truncate max-w-[110px]" :class="container.running ? 'text-slate-800' : 'text-slate-400'" :title="container.memory">
+                {{ parseMemoryUsage(container.memory, container.running).used }}
               </span>
             </div>
             <div class="text-[10px] text-slate-500 truncate">
-              {{ parseMemoryUsage(container.memory).total ? `Limit: ${parseMemoryUsage(container.memory).total}` : (container.running ? 'Active' : '—') }}
+              {{ parseMemoryUsage(container.memory, container.running).total ? `Limit: ${parseMemoryUsage(container.memory, container.running).total}` : (container.running ? 'Active' : '—') }}
             </div>
           </div>
 
           <!-- Network I/O -->
           <div class="space-y-1">
             <div class="flex items-center justify-between text-[10px] font-semibold uppercase tracking-wider text-slate-600">
-              <span class="flex items-center gap-1"><ArrowUpDown class="h-3 w-3 text-violet-400" /> Net I/O</span>
+              <span class="flex items-center gap-1"><ArrowUpDown class="h-3 w-3 text-violet-500" /> Net I/O</span>
             </div>
-            <div class="font-mono text-xs text-slate-800 truncate" :title="container.network">
-              {{ container.network || (container.running ? '0B / 0B' : '—') }}
+            <div class="font-mono text-xs truncate" :class="container.running ? 'text-slate-800' : 'text-slate-400'" :title="container.network">
+              {{ container.running ? (container.network || '0B / 0B') : '—' }}
             </div>
           </div>
 
@@ -2092,7 +2358,7 @@ onUnmounted(() => {
           <div class="space-y-1">
             <div class="flex items-center justify-between text-[10px] font-semibold uppercase tracking-wider text-slate-600">
               <span class="flex items-center gap-1"><HardDrive class="h-3 w-3 text-amber-600" /> Ports</span>
-              <span v-if="container.pids" class="text-[10px] text-slate-600 font-mono">{{ container.pids }} pids</span>
+              <span v-if="container.running && container.pids" class="text-[10px] text-slate-600 font-mono">{{ container.pids }} pids</span>
             </div>
             <div class="font-mono text-xs text-slate-800 truncate" :title="container.ports">
               {{ container.ports || '—' }}
@@ -2135,6 +2401,7 @@ onUnmounted(() => {
       :expose-saving="exposeSaving"
       :expose-msg="exposeMsg"
       :get-expose="getExpose"
+      :suspend-escape="Boolean(showUpdateConfirmModal || updateResultModal || stackOutputModal || showDeployPromptModal || stackHistoryModal || showDeleteStackModal)"
       @close="closeContainerModal"
       @run-action="runAction"
       @run-stack-action="runStackAction"

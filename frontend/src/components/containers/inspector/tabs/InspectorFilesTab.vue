@@ -15,6 +15,7 @@ import {
   Search,
 } from 'lucide-vue-next'
 import { useApi } from '../../../../composables/useApi'
+import { useClipboardFeedback } from '../../../../composables/useClipboardFeedback'
 import { createAsyncScope } from '../../../../lib/async-lifecycle.mjs'
 import { formatFileSize, filterFileList } from '../../../../lib/inspector-tabs.mjs'
 
@@ -62,11 +63,24 @@ const copiedFileContent = ref(false)
 const showNewItemModal = ref(false)
 const newItemName = ref('')
 const newItemIsDir = ref(false)
+const creatingItem = ref(false)
 const fileScope = createAsyncScope()
-let copyTimer: ReturnType<typeof setTimeout> | undefined
+const fileClipboard = useClipboardFeedback<string>(
+  key => { copiedFileContent.value = Boolean(key) },
+  message => { editingFileMsg.value = 'Failed to copy file: ' + message }
+)
 
 const filteredFileList = computed(() => {
   return filterFileList(fileList.value, fileSearch.value)
+})
+
+const currentDirSegments = computed(() => {
+  if (!currentDir.value) return []
+  const parts = currentDir.value.split('/').filter(Boolean)
+  return parts.map((name, idx) => ({
+    name,
+    path: parts.slice(0, idx + 1).join('/'),
+  }))
 })
 
 async function loadContainerFiles(projectId: number, path = '') {
@@ -161,20 +175,9 @@ function closeFileEditor() {
   copiedFileContent.value = false
 }
 
-async function copyFileContent() {
+function copyFileContent() {
   if (!editingFile.value) return
-  const current = fileScope.capture()
-  try {
-    await navigator.clipboard.writeText(editingFile.value.content)
-    if (!current()) return
-    copiedFileContent.value = true
-    if (copyTimer) clearTimeout(copyTimer)
-    copyTimer = setTimeout(() => {
-      copiedFileContent.value = false
-    }, 2000)
-  } catch (error: any) {
-    if (current()) editingFileMsg.value = 'Failed to copy file: ' + error.message
-  }
+  return fileClipboard.copy('file', editingFile.value.content)
 }
 
 function downloadFile() {
@@ -190,11 +193,12 @@ function downloadFile() {
 }
 
 async function createContainerFileItem() {
-  if (!props.projectFilesWritable || !props.container.project_id || !newItemName.value.trim()) return
+  if (!props.projectFilesWritable || !props.container.project_id || !newItemName.value.trim() || creatingItem.value) return
   const targetPath = currentDir.value ? `${currentDir.value}/${newItemName.value.trim()}` : newItemName.value.trim()
   const projectId = props.container.project_id
   const directory = currentDir.value
   const current = fileScope.capture()
+  creatingItem.value = true
   try {
     await apiFetch(`/api/projects/${projectId}/file`, {
       method: 'POST',
@@ -209,7 +213,9 @@ async function createContainerFileItem() {
     newItemName.value = ''
     loadContainerFiles(projectId, directory)
   } catch (e: any) {
-    if (current()) alert('Create failed: ' + e.message)
+    if (current()) editingFileMsg.value = 'Create failed: ' + e.message
+  } finally {
+    if (current()) creatingItem.value = false
   }
 }
 
@@ -234,8 +240,10 @@ watch(
   () => {
     const newId = props.container.project_id
     fileScope.invalidate()
+    fileClipboard.reset()
     showNewItemModal.value = false
     newItemName.value = ''
+    creatingItem.value = false
     copiedFileContent.value = false
     filesLoading.value = editingFileSaving.value = false
     editingFileMsg.value = ''
@@ -256,7 +264,6 @@ onMounted(() => {
 })
 onUnmounted(() => {
   fileScope.dispose()
-  if (copyTimer) clearTimeout(copyTimer)
 })
 </script>
 
@@ -266,16 +273,28 @@ onUnmounted(() => {
     <div v-if="container.project_id" class="space-y-4">
       <!-- Header & Breadcrumbs -->
       <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-slate-200 pb-3">
-        <div class="flex items-center gap-2 text-xs font-mono">
-          <FolderOpen class="h-4 w-4 text-amber-600" />
-          <span class="text-slate-600 cursor-pointer hover:text-slate-800" @click="loadContainerFiles(container.project_id, '')">
+        <div class="flex flex-wrap items-center gap-1.5 text-xs font-mono min-w-0">
+          <FolderOpen class="h-4 w-4 text-amber-600 shrink-0" />
+          <button
+            type="button"
+            class="text-slate-600 hover:text-cyan-700 hover:underline cursor-pointer truncate max-w-xs"
+            @click="loadContainerFiles(container.project_id, '')"
+          >
             {{ container.project_path }}
-          </span>
-          <span v-if="currentDir" class="text-slate-600">/</span>
-          <span v-if="currentDir" class="text-cyan-700">{{ currentDir }}</span>
+          </button>
+          <template v-for="seg in currentDirSegments" :key="seg.path">
+            <span class="text-slate-400">/</span>
+            <button
+              type="button"
+              @click="loadContainerFiles(container.project_id, seg.path)"
+              class="text-cyan-700 hover:underline cursor-pointer"
+            >
+              {{ seg.name }}
+            </button>
+          </template>
         </div>
 
-        <div class="flex items-center gap-2">
+        <div class="flex items-center gap-2 shrink-0">
           <button
             v-if="currentDir"
             @click="loadContainerFiles(container.project_id, currentDir.split('/').slice(0, -1).join('/'))"
@@ -305,19 +324,19 @@ onUnmounted(() => {
         v-if="editingFileMsg"
         role="status"
         class="text-xs font-medium"
-        :class="editingFileMsg.startsWith('Failed') || editingFileMsg.startsWith('Save failed') ? 'text-red-600' : 'text-emerald-600'"
+        :class="editingFileMsg.startsWith('Failed') || editingFileMsg.startsWith('Save failed') || editingFileMsg.startsWith('Create failed') ? 'text-red-600' : 'text-emerald-600'"
       >
         {{ editingFileMsg }}
       </p>
 
       <!-- Active File Editor if editing a file -->
       <div v-if="editingFile" class="rounded-xl border border-slate-200 bg-slate-50 p-4 space-y-3">
-        <div class="flex items-center justify-between border-b border-slate-200 pb-2">
-          <div class="flex items-center gap-2 text-xs font-mono text-cyan-700">
-            <FileText class="h-4 w-4 text-cyan-600" />
-            <span>{{ editingFile.path }}</span>
+        <div class="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 pb-2">
+          <div class="flex items-center gap-2 text-xs font-mono text-cyan-700 min-w-0">
+            <FileText class="h-4 w-4 text-cyan-600 shrink-0" />
+            <span class="truncate">{{ editingFile.path }}</span>
           </div>
-          <div class="flex items-center gap-2">
+          <div class="flex flex-wrap items-center gap-2">
             <button
               @click="copyFileContent"
               class="cyber-btn-secondary text-xs flex items-center gap-1"
@@ -383,7 +402,11 @@ onUnmounted(() => {
         </div>
 
         <div class="rounded-xl border border-slate-200 bg-slate-50 divide-y divide-slate-200/80">
-          <div v-if="filteredFileList.length === 0 && !filesLoading" class="p-8 text-center text-xs text-slate-500">
+          <div v-if="filesLoading" class="p-8 text-center text-xs text-slate-500 flex items-center justify-center gap-2">
+            <RotateCcw class="h-3.5 w-3.5 animate-spin text-cyan-600" />
+            <span>Loading files…</span>
+          </div>
+          <div v-else-if="filteredFileList.length === 0" class="p-8 text-center text-xs text-slate-500">
             {{ fileSearch ? 'No files matching query.' : 'Folder is empty.' }}
           </div>
           <div
@@ -408,7 +431,7 @@ onUnmounted(() => {
               <button
                 @click="deleteContainerFile(item.path)"
                 :disabled="!projectFilesWritable"
-                class="text-slate-600 hover:text-red-600 transition-colors"
+                class="text-slate-600 hover:text-red-600 transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
                 title="Delete file"
               >
                 <Trash2 class="h-3.5 w-3.5" />
@@ -419,8 +442,13 @@ onUnmounted(() => {
       </div>
 
       <!-- New Item Modal -->
-      <div v-if="showNewItemModal" class="fixed inset-0 z-50 flex items-center justify-center bg-slate-50/80 p-4">
-        <div class="w-full max-w-sm rounded-xl border border-slate-200 bg-white p-5 space-y-4">
+      <div
+        v-if="showNewItemModal"
+        class="fixed inset-0 z-[60] flex items-center justify-center bg-slate-900/45 p-4 backdrop-blur-xs"
+        @click.self="showNewItemModal = false"
+        @keydown.esc.stop="showNewItemModal = false"
+      >
+        <div class="w-full max-w-sm rounded-xl border border-slate-200 bg-white p-5 shadow-xl space-y-4">
           <h4 class="text-sm font-bold text-slate-900">Create New Item</h4>
           <div>
             <label class="mb-1 block text-[10px] font-semibold uppercase tracking-wider text-slate-600">Item Name</label>
@@ -436,8 +464,14 @@ onUnmounted(() => {
             <label for="is-dir" class="text-xs text-slate-700">Create as Directory</label>
           </div>
           <div class="flex justify-end gap-2 pt-2">
-            <button @click="showNewItemModal = false" class="cyber-btn-secondary text-xs">Cancel</button>
-            <button @click="createContainerFileItem" class="cyber-btn text-xs text-cyan-700">Create</button>
+            <button @click="showNewItemModal = false" class="cyber-btn-secondary text-xs" :disabled="creatingItem">Cancel</button>
+            <button
+              @click="createContainerFileItem"
+              :disabled="!newItemName.trim() || creatingItem"
+              class="cyber-btn text-xs text-cyan-700 border-cyan-500 bg-cyan-50/40 hover:bg-cyan-100/50"
+            >
+              {{ creatingItem ? 'Creating…' : 'Create' }}
+            </button>
           </div>
         </div>
       </div>

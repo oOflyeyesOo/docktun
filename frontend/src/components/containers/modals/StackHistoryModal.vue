@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { onMounted, onUnmounted } from 'vue'
 import { History, X } from 'lucide-vue-next'
 
 interface HistoryItem {
@@ -39,16 +40,26 @@ function onBackdropClick(e: MouseEvent) {
   }
   backdropMouseDown = false
 }
+
+function onKeyDown(e: KeyboardEvent) {
+  if (e.key === 'Escape') emit('close')
+}
+
+onMounted(() => window.addEventListener('keydown', onKeyDown))
+onUnmounted(() => window.removeEventListener('keydown', onKeyDown))
 </script>
 
 <template>
   <div
-    class="fixed inset-0 z-50 flex items-center justify-center bg-slate-50/85 p-4 backdrop-blur-md"
+    class="fixed inset-0 z-[60] flex items-center justify-center bg-slate-900/45 p-4 backdrop-blur-xs"
     @mousedown="onBackdropMouseDown"
     @click="onBackdropClick"
   >
     <div
-      class="w-full max-w-2xl rounded-xl border border-slate-300 bg-white p-6 shadow-sm space-y-4"
+      class="w-full max-w-2xl rounded-xl border border-slate-200 bg-white p-6 shadow-xl space-y-4"
+      role="dialog"
+      aria-modal="true"
+      aria-label="Stack action history"
       @mousedown.stop
       @mouseup.stop
       @click.stop
