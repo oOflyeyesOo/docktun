@@ -37,6 +37,7 @@ RUN go mod download github.com/sigstore/cosign/v3@v3.1.4 && \
     go get golang.org/x/net@v0.62.0 && \
     CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH go build -trimpath -ldflags="-s -w" -o /cosign-bin ./cmd/cosign
 FROM alpine:3.23
+# Refresh apk cache for security patches (2026-12-02)
 RUN apk --no-cache upgrade && \
     apk --no-cache add ca-certificates docker-cli docker-cli-compose docker-cli-buildx git tzdata curl && \
     git config --global --add safe.directory '*'
