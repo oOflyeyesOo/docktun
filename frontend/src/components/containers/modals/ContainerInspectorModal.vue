@@ -326,7 +326,7 @@ function onBackdropClick(e: MouseEvent) {
 <template>
   <div
     v-if="container"
-    class="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/45 p-2 sm:p-4 backdrop-blur-xs"
+    class="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/45 p-2 sm:p-4 backdrop-blur-sm"
     tabindex="-1"
     @keydown.esc="onKeyDown"
     @mousedown="onBackdropMouseDown"
@@ -419,7 +419,7 @@ function onBackdropClick(e: MouseEvent) {
         <button
           @click="selectTab('overview')"
           class="flex items-center gap-2 rounded-lg px-3 py-1.5 font-medium transition-colors whitespace-nowrap cursor-pointer border"
-          :class="activeTab === 'overview' ? 'bg-cyan-50 text-cyan-800 border-cyan-500/60 shadow-2xs' : 'border-transparent text-slate-600 hover:text-slate-800 hover:bg-slate-100/70'"
+          :class="activeTab === 'overview' ? 'bg-cyan-50 text-cyan-800 border-cyan-500/60 shadow-sm' : 'border-transparent text-slate-600 hover:text-slate-800 hover:bg-slate-100/70'"
         >
           <Activity class="h-3.5 w-3.5" />
           <span>Overview</span>
@@ -428,7 +428,7 @@ function onBackdropClick(e: MouseEvent) {
         <button
           @click="selectTab('access')"
           class="flex items-center gap-2 rounded-lg px-3 py-1.5 font-medium transition-colors whitespace-nowrap cursor-pointer border"
-          :class="activeTab === 'access' ? 'bg-cyan-50 text-cyan-800 border-cyan-500/60 shadow-2xs' : 'border-transparent text-slate-600 hover:text-slate-800 hover:bg-slate-100/70'"
+          :class="activeTab === 'access' ? 'bg-cyan-50 text-cyan-800 border-cyan-500/60 shadow-sm' : 'border-transparent text-slate-600 hover:text-slate-800 hover:bg-slate-100/70'"
         >
           <Globe class="h-3.5 w-3.5" />
           <span>Access & Networks</span>
@@ -442,13 +442,13 @@ function onBackdropClick(e: MouseEvent) {
         <button
           @click="selectTab('compose')"
           class="flex items-center gap-2 rounded-lg px-3 py-1.5 font-medium transition-colors whitespace-nowrap cursor-pointer border"
-          :class="activeTab === 'compose' ? 'bg-cyan-50 text-cyan-800 border-cyan-500/60 shadow-2xs' : 'border-transparent text-slate-600 hover:text-slate-800 hover:bg-slate-100/70'"
+          :class="activeTab === 'compose' ? 'bg-cyan-50 text-cyan-800 border-cyan-500/60 shadow-sm' : 'border-transparent text-slate-600 hover:text-slate-800 hover:bg-slate-100/70'"
         >
           <FileCode class="h-3.5 w-3.5" />
           <span>Compose</span>
           <span
             v-if="container.project_id"
-            class="rounded bg-cyan-100/60 px-1 py-0.2 text-[9px] text-cyan-700 font-mono"
+            class="rounded bg-cyan-100/60 px-1 py-0.5 text-[9px] text-cyan-700 font-mono"
           >
             stack
           </span>
@@ -457,7 +457,7 @@ function onBackdropClick(e: MouseEvent) {
         <button
           @click="selectTab('env')"
           class="flex items-center gap-2 rounded-lg px-3 py-1.5 font-medium transition-colors whitespace-nowrap cursor-pointer border"
-          :class="activeTab === 'env' ? 'bg-cyan-50 text-cyan-800 border-cyan-500/60 shadow-2xs' : 'border-transparent text-slate-600 hover:text-slate-800 hover:bg-slate-100/70'"
+          :class="activeTab === 'env' ? 'bg-cyan-50 text-cyan-800 border-cyan-500/60 shadow-sm' : 'border-transparent text-slate-600 hover:text-slate-800 hover:bg-slate-100/70'"
         >
           <Sliders class="h-3.5 w-3.5" />
           <span>Environment (.env)</span>
@@ -466,7 +466,7 @@ function onBackdropClick(e: MouseEvent) {
         <button
           @click="selectTab('files')"
           class="flex items-center gap-2 rounded-lg px-3 py-1.5 font-medium transition-colors whitespace-nowrap cursor-pointer border"
-          :class="activeTab === 'files' ? 'bg-cyan-50 text-cyan-800 border-cyan-500/60 shadow-2xs' : 'border-transparent text-slate-600 hover:text-slate-800 hover:bg-slate-100/70'"
+          :class="activeTab === 'files' ? 'bg-cyan-50 text-cyan-800 border-cyan-500/60 shadow-sm' : 'border-transparent text-slate-600 hover:text-slate-800 hover:bg-slate-100/70'"
         >
           <FolderOpen class="h-3.5 w-3.5" />
           <span>Files & Storage</span>
@@ -475,7 +475,7 @@ function onBackdropClick(e: MouseEvent) {
         <button
           @click="selectTab('logs')"
           class="flex items-center gap-2 rounded-lg px-3 py-1.5 font-medium transition-colors whitespace-nowrap cursor-pointer border"
-          :class="activeTab === 'logs' ? 'bg-cyan-50 text-cyan-800 border-cyan-500/60 shadow-2xs' : 'border-transparent text-slate-600 hover:text-slate-800 hover:bg-slate-100/70'"
+          :class="activeTab === 'logs' ? 'bg-cyan-50 text-cyan-800 border-cyan-500/60 shadow-sm' : 'border-transparent text-slate-600 hover:text-slate-800 hover:bg-slate-100/70'"
         >
           <ScrollText class="h-3.5 w-3.5" />
           <span>Realtime Logs</span>
@@ -484,7 +484,7 @@ function onBackdropClick(e: MouseEvent) {
         <button
           @click="selectTab('exec')"
           class="flex items-center gap-2 rounded-lg px-3 py-1.5 font-medium transition-colors whitespace-nowrap cursor-pointer border"
-          :class="activeTab === 'exec' ? 'bg-cyan-50 text-cyan-800 border-cyan-500/60 shadow-2xs' : 'border-transparent text-slate-600 hover:text-slate-800 hover:bg-slate-100/70'"
+          :class="activeTab === 'exec' ? 'bg-cyan-50 text-cyan-800 border-cyan-500/60 shadow-sm' : 'border-transparent text-slate-600 hover:text-slate-800 hover:bg-slate-100/70'"
         >
           <Terminal class="h-3.5 w-3.5" />
           <span>Terminal (Exec)</span>
@@ -493,7 +493,7 @@ function onBackdropClick(e: MouseEvent) {
         <button
           @click="selectTab('inspect')"
           class="flex items-center gap-2 rounded-lg px-3 py-1.5 font-medium transition-colors whitespace-nowrap cursor-pointer border"
-          :class="activeTab === 'inspect' ? 'bg-cyan-50 text-cyan-800 border-cyan-500/60 shadow-2xs' : 'border-transparent text-slate-600 hover:text-slate-800 hover:bg-slate-100/70'"
+          :class="activeTab === 'inspect' ? 'bg-cyan-50 text-cyan-800 border-cyan-500/60 shadow-sm' : 'border-transparent text-slate-600 hover:text-slate-800 hover:bg-slate-100/70'"
         >
           <Code2 class="h-3.5 w-3.5" />
           <span>Inspect (JSON)</span>
@@ -565,7 +565,7 @@ function onBackdropClick(e: MouseEvent) {
             <!-- CPU -->
             <router-link
               :to="`/metrics?container=${encodeURIComponent(container.name)}`"
-              class="rounded-lg border border-slate-200 bg-slate-50 p-3 hover:border-cyan-400 hover:shadow-xs transition group block"
+              class="rounded-lg border border-slate-200 bg-slate-50 p-3 hover:border-cyan-400 hover:shadow-sm transition group block"
               :title="`Open live telemetry in Metrics for ${container.name}`"
             >
               <div class="flex items-center justify-between text-xs text-slate-600 mb-1">
@@ -796,7 +796,7 @@ function onBackdropClick(e: MouseEvent) {
           </div>
 
           <!-- Live Resource Limits Tuning Card -->
-          <div class="rounded-lg border border-cyan-200 bg-slate-50 p-4 space-y-4 shadow-xs">
+          <div class="rounded-lg border border-cyan-200 bg-slate-50 p-4 space-y-4 shadow-sm">
             <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 border-b border-slate-200/80 pb-3">
               <div>
                 <h3 class="text-xs font-bold uppercase tracking-wider text-slate-700 flex items-center gap-2">
@@ -1115,7 +1115,7 @@ function onBackdropClick(e: MouseEvent) {
             </div>
 
             <!-- Local URL Box -->
-            <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3 rounded-lg border border-indigo-100 bg-white p-3.5 shadow-xs">
+            <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3 rounded-lg border border-indigo-100 bg-white p-3.5 shadow-sm">
               <div class="space-y-0.5">
                 <div class="text-[10px] uppercase tracking-wider font-semibold text-indigo-600">Local LAN Address</div>
                 <div class="font-mono text-sm font-bold text-slate-900">
@@ -1259,7 +1259,7 @@ function onBackdropClick(e: MouseEvent) {
                   <div class="flex items-center gap-2 min-w-0">
                     <GitBranch class="h-3.5 w-3.5 text-indigo-600 shrink-0" />
                     <span class="font-semibold text-slate-800">Git Repository & Auto-Deploy</span>
-                    <span v-if="currentProject?.repo_url" class="rounded bg-indigo-50 border border-indigo-200 px-1.5 py-0.2 font-mono text-[10px] text-indigo-700 truncate max-w-xs">
+                    <span v-if="currentProject?.repo_url" class="rounded bg-indigo-50 border border-indigo-200 px-1.5 py-0.5 font-mono text-[10px] text-indigo-700 truncate max-w-xs">
                       {{ currentProject.repo_url }}
                     </span>
                   </div>

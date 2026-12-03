@@ -130,7 +130,7 @@ function onResultBackdropClick(e: MouseEvent) {
   <!-- UPDATE CONFIRMATION MODAL -->
   <div
     v-if="confirmContainer"
-    class="fixed inset-0 z-[60] flex items-center justify-center bg-slate-900/45 p-4 backdrop-blur-xs"
+    class="fixed inset-0 z-[60] flex items-center justify-center bg-slate-900/45 p-4 backdrop-blur-sm"
     @mousedown="onConfirmBackdropMouseDown"
     @click="onConfirmBackdropClick"
   >
@@ -243,7 +243,7 @@ function onResultBackdropClick(e: MouseEvent) {
   <!-- UPDATE RESULT MODAL -->
   <div
     v-if="result"
-    class="fixed inset-0 z-[60] flex items-center justify-center bg-slate-900/45 p-4 backdrop-blur-xs"
+    class="fixed inset-0 z-[60] flex items-center justify-center bg-slate-900/45 p-4 backdrop-blur-sm"
     @mousedown="onResultBackdropMouseDown"
     @click="onResultBackdropClick"
   >

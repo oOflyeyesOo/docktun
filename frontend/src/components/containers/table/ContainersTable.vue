@@ -162,7 +162,7 @@ const summaryText = computed(() => {
     <div class="overflow-x-auto">
       <table class="w-full text-left border-collapse text-xs">
         <!-- Sticky Header -->
-        <thead class="sticky top-0 z-10 border-b border-slate-200 bg-slate-100 text-slate-700 font-semibold select-none shadow-2xs">
+        <thead class="sticky top-0 z-10 border-b border-slate-200 bg-slate-100 text-slate-700 font-semibold select-none shadow-sm">
           <tr>
             <!-- Col 1: Select & Status -->
             <th class="py-2.5 px-3 w-12 whitespace-nowrap">

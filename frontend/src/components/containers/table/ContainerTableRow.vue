@@ -198,7 +198,7 @@ function handleMenuAction(action: () => void) {
           v-if="container.update_available"
           type="button"
           @click="emit('confirm-update', container)"
-          class="shrink-0 flex items-center gap-0.5 rounded-full bg-amber-50 border border-amber-300 px-1.5 py-0.2 text-[9px] font-bold text-amber-700 hover:bg-amber-100 transition-colors animate-pulse cursor-pointer shadow-2xs"
+          class="shrink-0 flex items-center gap-0.5 rounded-full bg-amber-50 border border-amber-300 px-1.5 py-0.5 text-[9px] font-bold text-amber-700 hover:bg-amber-100 transition-colors animate-pulse cursor-pointer shadow-sm"
           title="Update available! Click to recreate with new image"
         >
           <ArrowUpCircle class="h-2.5 w-2.5 text-amber-600" />
@@ -217,7 +217,7 @@ function handleMenuAction(action: () => void) {
             :href="localAddress(container)"
             target="_blank"
             rel="noopener noreferrer"
-            class="inline-flex items-center gap-1 rounded-md bg-cyan-50 border border-cyan-200/80 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-cyan-800 hover:bg-cyan-100 hover:text-cyan-900 transition-colors shadow-2xs"
+            class="inline-flex items-center gap-1 rounded-md bg-cyan-50 border border-cyan-200/80 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-cyan-800 hover:bg-cyan-100 hover:text-cyan-900 transition-colors shadow-sm"
             title="Open local web service"
           >
             <span>{{ getDisplayPort(container.ports) }}</span>
@@ -245,7 +245,7 @@ function handleMenuAction(action: () => void) {
           :href="`https://${container.hostname}`"
           target="_blank"
           rel="noopener noreferrer"
-          class="inline-flex items-center gap-1 rounded-full bg-emerald-50 border border-emerald-300/80 px-2 py-0.5 text-[10px] font-medium text-emerald-800 hover:bg-emerald-100 transition-colors truncate max-w-[150px] shadow-2xs"
+          class="inline-flex items-center gap-1 rounded-full bg-emerald-50 border border-emerald-300/80 px-2 py-0.5 text-[10px] font-medium text-emerald-800 hover:bg-emerald-100 transition-colors truncate max-w-[150px] shadow-sm"
           :title="`Public tunnel: https://${container.hostname}`"
         >
           <Globe class="h-2.5 w-2.5 text-emerald-600 shrink-0" />
@@ -258,7 +258,7 @@ function handleMenuAction(action: () => void) {
           v-else-if="container.exposure_mode === 'private'"
           type="button"
           @click="emit('open-inspector', container, 'access')"
-          class="inline-flex items-center gap-1 rounded-full bg-violet-50 border border-violet-200 px-2 py-0.5 text-[10px] font-semibold text-violet-700 hover:bg-violet-100 transition-colors cursor-pointer shadow-2xs"
+          class="inline-flex items-center gap-1 rounded-full bg-violet-50 border border-violet-200 px-2 py-0.5 text-[10px] font-semibold text-violet-700 hover:bg-violet-100 transition-colors cursor-pointer shadow-sm"
           :title="`Private exposure (${container.private_type || 'mesh'}). Click to configure`"
         >
           <Shield class="h-2.5 w-2.5 text-violet-600 shrink-0" />
@@ -270,7 +270,7 @@ function handleMenuAction(action: () => void) {
           v-if="container.zero_trust_enabled"
           type="button"
           @click="emit('open-inspector', container, 'access')"
-          class="inline-flex items-center gap-0.5 rounded-full bg-indigo-50 border border-indigo-200 px-1.5 py-0.5 text-[10px] font-medium text-indigo-700 hover:bg-indigo-100 transition-colors cursor-pointer shadow-2xs shrink-0"
+          class="inline-flex items-center gap-0.5 rounded-full bg-indigo-50 border border-indigo-200 px-1.5 py-0.5 text-[10px] font-medium text-indigo-700 hover:bg-indigo-100 transition-colors cursor-pointer shadow-sm shrink-0"
           title="Zero Trust Access Policy active"
         >
           <ShieldCheck class="h-2.5 w-2.5 text-indigo-600" />
@@ -282,7 +282,7 @@ function handleMenuAction(action: () => void) {
           v-else-if="container.connected_to_cloudflared && container.exposure_mode !== 'public' && container.exposure_mode !== 'private'"
           type="button"
           @click="emit('open-inspector', container, 'access')"
-          class="inline-flex items-center gap-1 rounded-full bg-cyan-50 border border-cyan-200 px-2 py-0.5 text-[10px] font-medium text-cyan-700 hover:bg-cyan-100 transition-colors cursor-pointer shadow-2xs"
+          class="inline-flex items-center gap-1 rounded-full bg-cyan-50 border border-cyan-200 px-2 py-0.5 text-[10px] font-medium text-cyan-700 hover:bg-cyan-100 transition-colors cursor-pointer shadow-sm"
           title="Connected to cloudflared network"
         >
           <Network class="h-2.5 w-2.5 text-cyan-600" />

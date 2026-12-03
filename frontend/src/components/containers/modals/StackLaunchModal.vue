@@ -476,7 +476,7 @@ onUnmounted(() => {
 <template>
   <div
     v-if="modelValue"
-    class="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/45 p-4 backdrop-blur-xs"
+    class="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/45 p-4 backdrop-blur-sm"
     @mousedown="onBackdropMouseDown"
     @click="onBackdropClick"
   >
@@ -685,7 +685,7 @@ onUnmounted(() => {
               <div class="flex items-center gap-2">
                 <FileText class="h-3.5 w-3.5 text-amber-600" />
                 <span>Environment Variables (.env file)</span>
-                <span class="text-[9px] uppercase px-1.5 py-0.2 rounded bg-slate-100 text-slate-600">Optional</span>
+                <span class="text-[9px] uppercase px-1.5 py-0.5 rounded bg-slate-100 text-slate-600">Optional</span>
               </div>
               <ChevronDown class="h-4 w-4 transition-transform" :class="composeDeployForm.show_env ? 'rotate-180' : ''" />
             </button>

@@ -49,7 +49,7 @@ onUnmounted(() => {
       :class="[
         'flex items-center gap-1.5 rounded-md px-2.5 py-1 transition-all cursor-pointer select-none',
         modelValue === 'table'
-          ? 'bg-white text-cyan-800 font-semibold shadow-xs border border-slate-200/80'
+          ? 'bg-white text-cyan-800 font-semibold shadow-sm border border-slate-200/80'
           : 'text-slate-600 hover:text-slate-900 border border-transparent'
       ]"
       title="High-Density Table View (Alt+V)"
@@ -65,7 +65,7 @@ onUnmounted(() => {
       :class="[
         'flex items-center gap-1.5 rounded-md px-2.5 py-1 transition-all cursor-pointer select-none',
         modelValue === 'grid'
-          ? 'bg-white text-cyan-800 font-semibold shadow-xs border border-slate-200/80'
+          ? 'bg-white text-cyan-800 font-semibold shadow-sm border border-slate-200/80'
           : 'text-slate-600 hover:text-slate-900 border border-transparent'
       ]"
       title="Cards Grid View (Alt+V)"

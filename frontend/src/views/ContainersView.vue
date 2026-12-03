@@ -1445,7 +1445,7 @@ onUnmounted(() => {
 
       <router-link
         to="/metrics"
-        class="cyber-card flex flex-col justify-between p-3.5 hover:border-amber-400 hover:shadow-xs transition group cursor-pointer"
+        class="cyber-card flex flex-col justify-between p-3.5 hover:border-amber-400 hover:shadow-sm transition group cursor-pointer"
         title="View full host & container resource metrics"
       >
         <div class="flex items-center justify-between text-xs text-amber-700">
@@ -1562,7 +1562,7 @@ onUnmounted(() => {
           <span>Updates</span>
           <span
             v-if="availableUpdatesCount > 0"
-            class="rounded-full bg-amber-500/20 px-1.5 py-0.2 text-[10px] font-bold text-amber-700 border border-amber-500/40"
+            class="rounded-full bg-amber-500/20 px-1.5 py-0.5 text-[10px] font-bold text-amber-700 border border-amber-500/40"
           >
             {{ availableUpdatesCount }}
           </span>
@@ -1582,7 +1582,7 @@ onUnmounted(() => {
           :class="filter === 'inactive' ? 'bg-slate-100 text-slate-800 shadow-sm border border-slate-300' : 'text-slate-500 hover:text-slate-700'"
         >
           <span>Inactive</span>
-          <span class="rounded-full bg-slate-200/80 px-1.5 py-0.2 text-[10px] font-bold text-slate-700">
+          <span class="rounded-full bg-slate-200/80 px-1.5 py-0.5 text-[10px] font-bold text-slate-700">
             {{ inactiveProjects.length }}
           </span>
         </button>
@@ -1786,7 +1786,7 @@ onUnmounted(() => {
       <!-- Grid Stack Controls Bar -->
       <div
         v-if="!presentation.empty && presentation.groupByStack && containerGroups.some((g) => g.isStack)"
-        class="flex items-center justify-between rounded-xl border border-slate-200 bg-white/80 px-4 py-2 text-xs text-slate-600 shadow-2xs"
+        class="flex items-center justify-between rounded-xl border border-slate-200 bg-white/80 px-4 py-2 text-xs text-slate-600 shadow-sm"
       >
         <span class="font-semibold text-slate-700">
           {{ containerGroups.length }} {{ containerGroups.length === 1 ? 'stack / group' : 'stacks / groups' }}
@@ -2171,7 +2171,7 @@ onUnmounted(() => {
                 class="inline-flex items-center gap-1 font-mono text-[11px] text-slate-600"
                 :title="container.image"
               >
-                <span class="rounded bg-slate-100 border border-slate-200 px-1.5 py-0.2 text-[9px] uppercase text-slate-500">untagged</span>
+                <span class="rounded bg-slate-100 border border-slate-200 px-1.5 py-0.5 text-[9px] uppercase text-slate-500">untagged</span>
                 <span v-if="formatImageIdentifier(container.image).isBareId">{{ formatImageIdentifier(container.image).displayName }}</span>
               </span>
               <span v-else class="font-mono text-[11px] text-slate-700 truncate max-w-xs" :title="container.image">

@@ -130,7 +130,7 @@ function handleMenuAction(action: () => void) {
           <!-- Updates Available -->
           <span
             v-if="group.hasUpdates"
-            class="rounded-full bg-amber-50 border border-amber-200 px-2 py-0.5 text-[10px] font-semibold text-amber-700 flex items-center gap-1 shadow-2xs"
+            class="rounded-full bg-amber-50 border border-amber-200 px-2 py-0.5 text-[10px] font-semibold text-amber-700 flex items-center gap-1 shadow-sm"
           >
             <ArrowUpCircle class="h-2.5 w-2.5 text-amber-600" />
             <span>Updates</span>
@@ -139,7 +139,7 @@ function handleMenuAction(action: () => void) {
           <!-- Zero Trust / Public Badge -->
           <span
             v-if="group.hasZeroTrust"
-            class="rounded-full bg-indigo-50 border border-indigo-200 px-2 py-0.5 text-[10px] font-semibold text-indigo-700 flex items-center gap-1 shadow-2xs"
+            class="rounded-full bg-indigo-50 border border-indigo-200 px-2 py-0.5 text-[10px] font-semibold text-indigo-700 flex items-center gap-1 shadow-sm"
             title="Zero Trust Protected Ingress"
           >
             <ShieldCheck class="h-2.5 w-2.5 text-indigo-600" />
@@ -147,7 +147,7 @@ function handleMenuAction(action: () => void) {
           </span>
           <span
             v-else-if="group.hasPublic"
-            class="rounded-full bg-cyan-50 border border-cyan-200 px-2 py-0.5 text-[10px] font-semibold text-cyan-700 flex items-center gap-1 shadow-2xs"
+            class="rounded-full bg-cyan-50 border border-cyan-200 px-2 py-0.5 text-[10px] font-semibold text-cyan-700 flex items-center gap-1 shadow-sm"
             title="Public Cloudflare Tunnel Ingress"
           >
             <Globe class="h-2.5 w-2.5 text-cyan-600" />
@@ -157,7 +157,7 @@ function handleMenuAction(action: () => void) {
 
         <!-- Right Section: Compact Unified Stack Control Group -->
         <div v-if="group.projectId" class="flex items-center gap-1.5 self-end sm:self-center">
-          <div class="inline-flex items-center rounded-lg border border-slate-200 bg-white shadow-2xs divide-x divide-slate-100 p-0.5">
+          <div class="inline-flex items-center rounded-lg border border-slate-200 bg-white shadow-sm divide-x divide-slate-100 p-0.5">
             <!-- Stack Lifecycle Actions: Up, Down, Restart -->
             <div class="flex items-center">
               <!-- Up -->

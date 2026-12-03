@@ -444,7 +444,7 @@ onUnmounted(() => {
       <!-- New Item Modal -->
       <div
         v-if="showNewItemModal"
-        class="fixed inset-0 z-[60] flex items-center justify-center bg-slate-900/45 p-4 backdrop-blur-xs"
+        class="fixed inset-0 z-[60] flex items-center justify-center bg-slate-900/45 p-4 backdrop-blur-sm"
         @click.self="showNewItemModal = false"
         @keydown.esc.stop="showNewItemModal = false"
       >
