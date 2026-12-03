@@ -1,21 +1,18 @@
 <script setup lang="ts">
 import { computed } from 'vue'
-import { LayoutDashboard, ScrollText, Globe, LogOut, Bell, Cog, Server, Activity, HardDrive, FileCode } from 'lucide-vue-next'
+import { LayoutDashboard, ScrollText, Globe, LogOut, Bell, Cog, Server, Activity, HardDrive } from 'lucide-vue-next'
 import { useAuthStore } from '../stores/auth'
 import { useRouter } from 'vue-router'
 import { useApi } from '../composables/useApi'
-import { useNavigationPreferences } from '../stores/navigationPreferences'
 
 const emit = defineEmits<{ navigate: [] }>()
 const authStore = useAuthStore()
 const router = useRouter()
 const { apiFetch } = useApi()
-const { showProjectsNavigation } = useNavigationPreferences()
 
 const nav = computed(() => [
   { to: '/', label: 'Overview', icon: LayoutDashboard },
   { to: '/containers', label: 'Containers', icon: Server },
-  ...(showProjectsNavigation.value ? [{ to: '/projects', label: 'Projects & Stacks', icon: FileCode }] : []),
   { to: '/metrics', label: 'Metrics', icon: Activity },
   { to: '/storage', label: 'Storage', icon: HardDrive },
   { to: '/access', label: 'Exposure providers', icon: Globe },
