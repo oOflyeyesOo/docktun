@@ -232,6 +232,14 @@ function closeInspect() {
   inspectType.value = null
 }
 
+function browseInspectedVolume() {
+  const volName = selectedItemInspect.value?.name
+  closeInspect()
+  if (volName) {
+    browseTargetFromOutside('volume', volName)
+  }
+}
+
 // Action loading per item
 const actionLoading = ref<Record<string, boolean>>({})
 const copiedKey = ref('')
@@ -522,6 +530,14 @@ function requestCloseEditor() {
   }
   confirmDiscardEditor.value = false
   activeEditorFile.value = null
+}
+
+function confirmBinaryDownload() {
+  const target = binaryPromptFile.value?.file
+  binaryPromptFile.value = null
+  if (target) {
+    downloadStorageFile(target)
+  }
 }
 
 async function saveActiveFile() {
@@ -3152,7 +3168,7 @@ onUnmounted(() => {
           </button>
           <button
             type="button"
-            @click="const target = binaryPromptFile.file; binaryPromptFile = null; downloadStorageFile(target)"
+            @click="confirmBinaryDownload"
             class="cyber-btn text-xs flex items-center gap-1.5"
           >
             <Download class="h-3.5 w-3.5" />
@@ -3599,7 +3615,7 @@ onUnmounted(() => {
           <button
             v-if="inspectType === 'volume'"
             type="button"
-            @click="const volName = selectedItemInspect.name; closeInspect(); browseTargetFromOutside('volume', volName)"
+            @click="browseInspectedVolume"
             class="cyber-btn-secondary text-xs flex items-center gap-1.5 text-cyan-800"
           >
             <FolderOpen class="h-3.5 w-3.5 text-cyan-700" />
