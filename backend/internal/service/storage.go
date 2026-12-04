@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -545,24 +546,36 @@ func (s *StorageService) DeleteVolume(name string) (string, error) {
 		return "", fmt.Errorf("valid volume name required")
 	}
 
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
 
 	cmd := exec.CommandContext(ctx, "docker", "volume", "rm", name)
 	out, err := cmd.CombinedOutput()
 	if err != nil {
+		if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+			return "", fmt.Errorf("delete volume %s timed out after 2m (Docker may still be finishing removal)", name)
+		}
 		return "", fmt.Errorf("delete volume failed: %s (%w)", strings.TrimSpace(string(out)), err)
 	}
 	return strings.TrimSpace(string(out)), nil
 }
 
 func (s *StorageService) PruneVolumes() (string, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
 	defer cancel()
 
-	cmd := exec.CommandContext(ctx, "docker", "volume", "prune", "-f")
+	// Include -a so unattached named volumes listed in the UI are also pruned (Docker 23+),
+	// falling back to plain prune if an older Docker CLI rejects -a.
+	cmd := exec.CommandContext(ctx, "docker", "volume", "prune", "-a", "-f")
 	out, err := cmd.CombinedOutput()
+	if err != nil && strings.Contains(strings.ToLower(string(out)), "unknown shorthand flag") {
+		cmd = exec.CommandContext(ctx, "docker", "volume", "prune", "-f")
+		out, err = cmd.CombinedOutput()
+	}
 	if err != nil {
+		if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+			return "", fmt.Errorf("prune volumes timed out after 5m (Docker may still be removing remaining volumes)")
+		}
 		return "", fmt.Errorf("prune volumes failed: %s (%w)", strings.TrimSpace(string(out)), err)
 	}
 	return strings.TrimSpace(string(out)), nil
@@ -665,7 +678,7 @@ func (s *StorageService) DeleteImage(id string, force bool) (string, error) {
 		return "", fmt.Errorf("valid image ID required")
 	}
 
-	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
 
 	args := []string{"rmi"}
@@ -677,13 +690,16 @@ func (s *StorageService) DeleteImage(id string, force bool) (string, error) {
 	cmd := exec.CommandContext(ctx, "docker", args...)
 	out, err := cmd.CombinedOutput()
 	if err != nil {
+		if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+			return "", fmt.Errorf("delete image %s timed out after 2m", id)
+		}
 		return "", fmt.Errorf("delete image failed: %s (%w)", strings.TrimSpace(string(out)), err)
 	}
 	return strings.TrimSpace(string(out)), nil
 }
 
 func (s *StorageService) PruneImages(all bool) (string, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
 	defer cancel()
 
 	args := []string{"image", "prune", "-f"}
@@ -694,6 +710,9 @@ func (s *StorageService) PruneImages(all bool) (string, error) {
 	cmd := exec.CommandContext(ctx, "docker", args...)
 	out, err := cmd.CombinedOutput()
 	if err != nil {
+		if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+			return "", fmt.Errorf("prune images timed out after 5m")
+		}
 		return "", fmt.Errorf("prune images failed: %s (%w)", strings.TrimSpace(string(out)), err)
 	}
 	return strings.TrimSpace(string(out)), nil
@@ -811,7 +830,7 @@ func (s *StorageService) PruneContainers() (string, error) {
 // -----------------------------------------------------------------------------
 
 func (s *StorageService) PruneBuildCache(all bool) (string, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
 	defer cancel()
 
 	args := []string{"builder", "prune", "-f"}
@@ -822,6 +841,9 @@ func (s *StorageService) PruneBuildCache(all bool) (string, error) {
 	cmd := exec.CommandContext(ctx, "docker", args...)
 	out, err := cmd.CombinedOutput()
 	if err != nil {
+		if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+			return "", fmt.Errorf("prune build cache timed out after 5m")
+		}
 		return "", fmt.Errorf("prune build cache failed: %s (%w)", strings.TrimSpace(string(out)), err)
 	}
 	return strings.TrimSpace(string(out)), nil

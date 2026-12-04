@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { useClipboardFeedback } from '../composables/useClipboardFeedback'
-import { ref, computed, nextTick, onMounted, onUnmounted } from 'vue'
+import { ref, computed, nextTick, watch, onMounted, onUnmounted } from 'vue'
 import { useRoute } from 'vue-router'
 import {
   HardDrive,
@@ -727,15 +727,23 @@ interface PendingDeleteInfo {
 
 const pendingDelete = ref<PendingDeleteInfo | null>(null)
 const deletingInProgress = ref(false)
+const pendingDeleteError = ref('')
+
+watch(pendingDelete, () => {
+  pendingDeleteError.value = ''
+})
 
 async function executePendingDelete() {
   if (!pendingDelete.value) return
   deletingInProgress.value = true
+  pendingDeleteError.value = ''
   try {
     await pendingDelete.value.onConfirm()
     pendingDelete.value = null
   } catch (e: any) {
-    showToast(e.message || 'Operation failed', 'error')
+    const msg = e.message || 'Operation failed'
+    pendingDeleteError.value = msg
+    showToast(msg, 'error')
   } finally {
     deletingInProgress.value = false
   }
@@ -3701,6 +3709,11 @@ onUnmounted(() => {
           <div class="leading-relaxed">
             {{ pendingDelete.warning }}
           </div>
+        </div>
+
+        <!-- Inline error banner if deletion failed -->
+        <div v-if="pendingDeleteError" role="alert" class="p-3 rounded-lg border border-rose-300 bg-rose-100 text-xs font-mono text-rose-900 break-words">
+          {{ pendingDeleteError }}
         </div>
 
         <!-- Footer Actions -->
