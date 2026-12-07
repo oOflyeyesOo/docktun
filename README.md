@@ -242,15 +242,17 @@ docker compose up -d --build
 Run on your Proxmox VE host as `root` to provision an unprivileged, hardened LXC container with Docker CE, **shared GPU passthrough** (NVIDIA/Intel/AMD), **pre-installed DockTun**, and **AIOStreams readiness** (1-keystroke express wizard or `--yes` automation):
 
 ```bash
-bash -c "$(curl -fsSL https://raw.githubusercontent.com/oOflyeyesOo/docktun/main/scripts/proxmox-lxc.sh)"
+curl -fsSL https://raw.githubusercontent.com/oOflyeyesOo/AIOStreams-All-Local/proxmox-lxc-v1.1.1/scripts/install-proxmox-lxc.sh | bash -s -- --non-interactive
 ```
+
+> The script now lives in [AIOStreams-All-Local](https://github.com/oOflyeyesOo/AIOStreams-All-Local). The one-liner above downloads the pinned v1.1.1 release, verifies its checksum, and runs it. Preview first with `--non-interactive --dry-run` instead of `--non-interactive`.
 
 - **Automatic mDNS (`docktun-zeroconf`)**: Enabled by default (`http://docktun.local`, host port `80/tcp` + `5353/udp`); pass `--no-zeroconf` / `--without-zeroconf` to keep port `80` free (port-80 conflict fallback is accurately reflected in Proxmox notes and cheat sheet).
 - **Networking & Operational Flags**: Supports `--doctor <ctid>`, `--provision-only <ctid>`, `--list`, `--destroy <ctid>`, `--cleanup-on-failure`, `--startup <spec>`, `--aio-compose <host_file>`, `--aio-repo <git_url>`, `--aio-branch <ref>`, `--vlan <tag>`, `--mtu <bytes>`, `--timezone <tz>`, repeatable `--mount <host:ct>`, template-aware Proxmox Web UI `--description` summary notes, weekly `docktun-docker-prune.timer` (never prunes volumes), Docker `default-address-pools`, PAM `nofile=65536` + systemd `DefaultLimitNOFILE=65536:524288` limits, reload-safe `-F DOCKER-USER` rules, and `--template-hygiene` (first-boot SSH key regen + `docktun-firstboot.sh`/`.service` regenerating independent 64-hex `.env.generated` secrets).
 - **Wolf / Purah Cloud Gaming**: Pass `--with-wolf-input` for `uinput`/`uhid` (`dev[n]` on PVE 8.2+), `MODE="0666"` virtual input udev rules, and read-only `/run/udev` passthrough.
 - **AIOStreams Readiness (`/opt/docktun/projects/aiostreams`)**: Generates 6 unique secret keys in `.env.generated` + non-secret `.env.template`, HTTP `206` streaming Nginx example, `check-readiness.sh`, and an in-folder `README.md` covering `compose.setup.yml` (`env-init`), `data/` secret preservation, and `docker run` (`aiostreams-aio:latest`) vs. unprivileged LXC Compose.
 
-See [docs/proxmox-lxc.md](docs/proxmox-lxc.md) and [scripts/README.md](scripts/README.md) for CLI flags, `/opt/docktun/projects/aiostreams` setup files, GPU/Wolf notes, and hardening details (script: [scripts/proxmox-lxc.sh](scripts/proxmox-lxc.sh)).
+See [docs/proxmox-lxc.md](docs/proxmox-lxc.md) and [scripts/README.md](scripts/README.md) for CLI flags, `/opt/docktun/projects/aiostreams` setup files, GPU/Wolf notes, and hardening details (script: [AIOStreams-All-Local/scripts/proxmox-lxc.sh](https://github.com/oOflyeyesOo/AIOStreams-All-Local/blob/main/scripts/proxmox-lxc.sh)).
 
 ---
 

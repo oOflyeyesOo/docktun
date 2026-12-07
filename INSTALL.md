@@ -201,14 +201,16 @@ Create a custom Docker Compose application using the template above, ensuring `/
 Provision a hardened, unprivileged Proxmox VE 8/9 LXC container with Docker CE, **shared GPU passthrough** (NVIDIA, Intel `i915`/`xe`, AMD), **pre-installed DockTun**, and **AIOStreams readiness** directly from your Proxmox host (`root`) via a 1-keystroke express wizard or `--yes`:
 
 ```bash
-bash -c "$(curl -fsSL https://raw.githubusercontent.com/oOflyeyesOo/docktun/main/scripts/proxmox-lxc.sh)"
+curl -fsSL https://raw.githubusercontent.com/oOflyeyesOo/AIOStreams-All-Local/proxmox-lxc-v1.1.1/scripts/install-proxmox-lxc.sh | bash -s -- --non-interactive
 ```
+
+> The script now lives in [AIOStreams-All-Local](https://github.com/oOflyeyesOo/AIOStreams-All-Local). The one-liner above downloads the pinned v1.1.1 release, verifies its checksum, and runs it. Preview first with `--non-interactive --dry-run` instead of `--non-interactive`.
 
 - **Hardening**: OpenSSH key-first drop-in (`00-hardening.conf`), UFW + standalone reload-safe (`-F DOCKER-USER`) `DOCKER-USER` LAN scoping (`after.rules` & IPv6-gated `after6.rules`), Fail2ban (`systemd` + `nftables`), `br_netfilter` + `"userland-proxy": false` (`127.0.0.1` loopback), `"default-address-pools": [{"base": "172.24.0.0/14", "size": 24}]`, weekly `docktun-docker-prune.timer` (never prunes volumes), `/etc/security/limits.d/99-lxc-media.conf` (`nofile 65536` for PAM shells) + `/etc/systemd/system.conf.d/99-lxc-media.conf` (`DefaultLimitNOFILE=65536:524288` for systemd services), and unattended-upgrades with NVIDIA package hold/blacklist (`libnvcuvid*` included, excluding `nvidia-container-toolkit*` from hold).
 - **Automatic mDNS & Wolf Support**: Enables `docktun-zeroconf` (`http://docktun.local`, ports `80/tcp` + `5353/udp`) by default (`--no-zeroconf` / `--without-zeroconf` opt-out, with port-80 conflict fallback reflected in notes/cheat sheet), and supports `--with-wolf-input` for unprivileged Wolf/Purah virtual gamepad passthrough.
 - **Shared GPU & Lifecycle Operations**: Concurrent host-driven GPU sharing across multiple LXCs without `vfio-pci` (NVIDIA CDI + per-CTID pre-start hook, Intel VA-API, AMD `/dev/dri` + `/dev/kfd`), plus `--doctor <ctid>`, `--provision-only <ctid>`, `--list`, `--destroy <ctid>`, `--cleanup-on-failure`, `--startup <spec>`, `--aio-compose <host_file>`, `--aio-repo <git_url>`, `--aio-branch <ref>`, `--vlan <tag>`, `--mtu <bytes>`, `--timezone <tz>`, `--mount <host:ct>`, template-aware Proxmox Web UI `--description` summary notes, and `--template-hygiene` (`docktun-firstboot.sh`/`.service`).
 - **Pre-installed DockTun & AIOStreams readiness**: Deploys DockTun with `compose.yml` alignment and prepares `/opt/docktun/projects/aiostreams` (6 unique secret keys in `.env.generated`, non-secret `.env.template`, HTTP `206` streaming Nginx example, `check-readiness.sh`, and a non-clobbering in-folder `README.md` covering `compose.setup.yml` `env-init`, `data/` secret preservation, and `docker run` vs. unprivileged LXC Compose).
-- **Full guide & CLI flags**: See [docs/proxmox-lxc.md](docs/proxmox-lxc.md) (script: [scripts/proxmox-lxc.sh](scripts/proxmox-lxc.sh)).
+- **Full guide & CLI flags**: See [docs/proxmox-lxc.md](docs/proxmox-lxc.md) (script: [AIOStreams-All-Local/scripts/proxmox-lxc.sh](https://github.com/oOflyeyesOo/AIOStreams-All-Local/blob/main/scripts/proxmox-lxc.sh)).
 
 ---
 

@@ -4,8 +4,9 @@ Helper and provisioning scripts for [DockTun](https://github.com/oOflyeyesOo/doc
 
 | File | Purpose |
 |---|---|
-| [`proxmox-lxc.sh`](proxmox-lxc.sh) | Single-file Proxmox VE 8 & 9 host preparer and hardened unprivileged LXC provisioner (Docker CE, shared GPU passthrough, DockTun + default ZeroConf mDNS, Wolf input support, and AIOStreams readiness). |
 | [`release_installer.py`](release_installer.py) | Release asset generator producing immutable digest-pinned standalone `compose.yml` + `release.json` bundles from [`../compose.prebuilt.yml`](../compose.prebuilt.yml). |
+
+> `proxmox-lxc.sh` moved to [AIOStreams-All-Local](https://github.com/oOflyeyesOo/AIOStreams-All-Local/blob/main/scripts/proxmox-lxc.sh) — install it with the one-liner below. The full guide is still in [docs/proxmox-lxc.md](../docs/proxmox-lxc.md).
 
 ---
 
@@ -14,10 +15,10 @@ Helper and provisioning scripts for [DockTun](https://github.com/oOflyeyesOo/doc
 Run directly on your Proxmox VE 8/9 host as `root`:
 
 ```bash
-bash -c "$(curl -fsSL https://raw.githubusercontent.com/oOflyeyesOo/docktun/main/scripts/proxmox-lxc.sh)"
+curl -fsSL https://raw.githubusercontent.com/oOflyeyesOo/AIOStreams-All-Local/proxmox-lxc-v1.1.1/scripts/install-proxmox-lxc.sh | bash -s -- --non-interactive
 ```
 
-> **Preview safely first:** `bash scripts/proxmox-lxc.sh --non-interactive --dry-run`
+> **Preview safely first:** `curl -fsSL https://raw.githubusercontent.com/oOflyeyesOo/AIOStreams-All-Local/proxmox-lxc-v1.1.1/scripts/install-proxmox-lxc.sh | bash -s -- --non-interactive --dry-run`
 
 ---
 

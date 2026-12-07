@@ -1,6 +1,8 @@
 # Proxmox VE 8 & 9 Single-File Hardened LXC Provisioner (`proxmox-lxc.sh`)
 
-[`proxmox-lxc.sh`](../proxmox-lxc.sh) is a single-file, self-contained Bash script that prepares a Proxmox VE 8/9 host and creates a hardened, unprivileged LXC container with **shared GPU passthrough**, **Docker CE + Compose v2**, **pre-installed [DockTun](https://github.com/oOflyeyesOo/docktun)**, and **[AIOStreams](https://github.com/Viren070/AIOStreams) readiness**.
+> **Note:** the script now lives in [AIOStreams-All-Local](https://github.com/oOflyeyesOo/AIOStreams-All-Local). This guide still documents its flags and behavior.
+
+[`proxmox-lxc.sh`](https://github.com/oOflyeyesOo/AIOStreams-All-Local/blob/main/scripts/proxmox-lxc.sh) is a single-file, self-contained Bash script that prepares a Proxmox VE 8/9 host and creates a hardened, unprivileged LXC container with **shared GPU passthrough**, **Docker CE + Compose v2**, **pre-installed [DockTun](https://github.com/oOflyeyesOo/docktun)**, and **[AIOStreams](https://github.com/Viren070/AIOStreams) readiness**.
 
 ---
 
@@ -9,13 +11,13 @@
 Run on the Proxmox VE host as `root`:
 
 ```bash
-bash -c "$(curl -fsSL https://raw.githubusercontent.com/oOflyeyesOo/docktun/main/scripts/proxmox-lxc.sh)"
+curl -fsSL https://raw.githubusercontent.com/oOflyeyesOo/AIOStreams-All-Local/proxmox-lxc-v1.1.1/scripts/install-proxmox-lxc.sh | bash -s -- --non-interactive
 ```
 
 Preview all planned host and container actions without modifying the system:
 
 ```bash
-bash proxmox-lxc.sh --non-interactive --dry-run
+curl -fsSL https://raw.githubusercontent.com/oOflyeyesOo/AIOStreams-All-Local/proxmox-lxc-v1.1.1/scripts/install-proxmox-lxc.sh | bash -s -- --non-interactive --dry-run
 ```
 
 Fully automated non-interactive run (Debian 12, static IP, auto-detected shared GPU, DockTun on port `8081`):
