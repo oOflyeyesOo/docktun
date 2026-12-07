@@ -12,7 +12,11 @@ concurrency:
   cancel-in-progress: false
 jobs:
   release:
-    if: ${{ !github.event.release.draft }}
+    # App releases only (tags like v1.1.13): script releases (tags like
+    # proxmox-lxc-v1.0.0) also publish a GitHub Release and would otherwise
+    # trip this workflow, which then fails its tag check having done
+    # nothing. startsWith 'v' matches the workflow's own ^v[0-9] rule.
+    if: ${{ !github.event.release.draft && startsWith(github.event.release.tag_name, 'v') }}
     runs-on: ubuntu-latest
     timeout-minutes: 60
     env:
